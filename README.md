@@ -1,5 +1,9 @@
 <div align="center">
-  <img src="assets/unity-wayland-logo.jpg" alt="Unity Wayland Logo" width="440">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/unity-wayland-logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/unity-wayland-logo-light.png">
+    <img alt="Unity Wayland Logo" src="assets/unity-wayland-logo-dark.png" width="420">
+  </picture>
   <h1>Unity 7.4.5 Wayland Desktop Environment</h1>
   <p><strong>A modern, native Wayland re-implementation of the classic Ubuntu Unity 7.4.5 desktop environment</strong></p>
 

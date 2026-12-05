@@ -11,5 +11,6 @@ apt/
 *.pre_*
 *.log
 *.png
+!assets/*.png
 !unity-shell/assets/*.png
 !unity-shell/assets/window_controls/*.png

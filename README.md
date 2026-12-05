@@ -145,11 +145,15 @@ Run safely inside an existing Wayland or X11 desktop using an isolated D-Bus ses
 dbus-run-session -- ./run-unity7-wayland.sh
 ```
 
-To launch with Turkish locale:
+To launch with a specific keyboard layout or locale (defaults to Turkish Q `tr`):
 
 ```bash
-LANG=tr_TR.UTF-8 dbus-run-session -- ./run-unity7-wayland.sh
+XKB_DEFAULT_LAYOUT=us dbus-run-session -- ./run-unity7-wayland.sh
+# Or Turkish locale + Turkish Q keyboard:
+LANG=tr_TR.UTF-8 XKB_DEFAULT_LAYOUT=tr dbus-run-session -- ./run-unity7-wayland.sh
 ```
+
+> **Tip (GDM3 Session):** To change the default keyboard layout permanently for the GDM3 session, update `export XKB_DEFAULT_LAYOUT="tr"` in `/usr/local/bin/unity7-wayland-session` (e.g., to `"us"`, `"de"`, `"fr"`, etc.).
 
 ### Installing as a GDM3 Wayland Session
 

@@ -1,5 +1,6 @@
 # Unity 7.4.5 Wayland Desktop Environment
 
+REPORT ANY BUGS - UNDER HEAVY CONSTRUCTION - MAY CONTAIN BUGS - REPORT ANY BUGS - UNDER HEAVY CONSTRUCTION - MAY CONTAIN BUGS
 Modern Wayland re-implementation of **Ubuntu Unity 7.4.5** built with **C++20 / C11**, **wlroots 0.20**, **OpenGL ES / Cairo / Pango**, **D-Bus**, and **GTK3**.
 
 ![Unity Wayland](unity-shell/assets/unity-wayland-banner.png)
@@ -21,3 +22,5 @@ Modern Wayland re-implementation of **Ubuntu Unity 7.4.5** built with **C++20 / 
 
 ## License
 GPL-3.0
+
+THIS SOFTWARE COMES WİTH ABSOLUTELY NO WARRANTY,BE CAREFUL!

@@ -28,9 +28,10 @@
 
 - **Wayland Compositor Core (`compositor-core`)**
   - Powered by `wlroots 0.20` (`wlr_scene` graph, DRM/KMS, nested Wayland/X11 backends, XWayland support).
-  - **Smart CSD / SSD Decoration Separation:** Negotiates `zxdg-decoration-manager-v1` so GTK3/Libadwaita CSD windows render cleanly with a single titlebar (no double borders), while clients explicitly requesting `SERVER_SIDE` and decorated XWayland windows receive Ubuntu Ambiance SSD titlebars.
+  - **Smart CSD / SSD Decoration Separation:** Negotiates `zxdg-decoration-manager-v1` with Ubuntu Ambiance SSD titlebars by default (preserving native CSD for self-titled UBports/Lomiri apps and decorated XWayland windows) and unconstrains XDG popups to output bounds.
+  - **Hardware Input & Display:** Native DRM/KMS + `libinput` (with touchpad tap-to-click and tap-and-drag enabled), `XKB_DEFAULT_LAYOUT` support (defaulting to Turkish Q `tr`), hardware DMA-BUF buffer sharing (`zwp-linux-dmabuf-v1`), and non-lazy XWayland.
   - **Unity Window Management:** Grid snapping (`Ctrl+Alt+Numpad 1–9`), 2×2 Workspace Switcher (**Expo**), Window **Spread**, edge barriers, and maximized window integration into the top panel.
-  - Protocol support for `xdg-shell`, `wlr-layer-shell-v1`, `zwlr-foreign-toplevel-management-v1`, and `ext-session-lock-v1`.
+  - Protocol support for `xdg-shell`, `wlr-layer-shell-v1`, `zwlr-foreign-toplevel-management-v1`, `ext-session-lock-v1`, `zxdg-output-manager-v1`, and `zwlr-screencopy-manager-v1` (`grim` screenshot support).
 - **Nux-Wayland Graphics & Animation Engine (`nux-wayland`)**
   - EGL / OpenGL ES 2 renderer, framebuffer objects, and Unity's 12 Nux easing curves (`EasingCurve`, `AnimateValue`, `AnimationController`).
 - **BAMF Wayland Daemon (`bamf-wayland`)**
@@ -186,9 +187,9 @@ GSETTINGS_SCHEMA_DIR="$PWD/settings-indicators/schemas" ./settings-indicators/bu
 
 ## Known Limitations & Current Status
 
-- Actively under development; primarily tested in nested Wayland sessions on Ubuntu 26.10.
-- Hardware DRM/KMS GDM3 login session installation has been dry-run/staged but not yet validated end-to-end on bare metal GDM3.
-- Some multi-window stress test edge cases and `bamfdaemon-wayland` startup race conditions are still being investigated.
+- Actively under development; validated both in nested Wayland sessions and on bare-metal GDM3 DRM/KMS hardware (Ubuntu 26.10, `wlroots 0.20`) with multi-window workloads (Nautilus, Chromium/BrowserClaw, System Settings, Terminal).
+- `grim` screenshots are supported via `zwlr-screencopy-manager-v1` (`PrintScreen` keybinding automation is planned).
+- Some `bamfdaemon-wayland` startup race conditions and multi-monitor edge cases are still being refined.
 - Contributions, bug reports, and pull requests are welcome!
 
 ---

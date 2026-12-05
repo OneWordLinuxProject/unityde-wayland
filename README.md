@@ -1,4 +1,5 @@
 <div align="center">
+  <img src="assets/unity-wayland-logo.jpg" alt="Unity Wayland Logo" width="440">
   <h1>Unity 7.4.5 Wayland Desktop Environment</h1>
   <p><strong>A modern, native Wayland re-implementation of the classic Ubuntu Unity 7.4.5 desktop environment</strong></p>
 

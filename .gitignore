@@ -1,0 +1,15 @@
+build/
+*/build/
+*.o
+*.a
+*.so
+*.mo
+gschemas.compiled
+unity-7.4.5-ref/
+apt/
+*.bak
+*.pre_*
+*.log
+*.png
+!unity-shell/assets/*.png
+!unity-shell/assets/window_controls/*.png

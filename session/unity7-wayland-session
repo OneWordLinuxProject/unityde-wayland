@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PREFIX="${UNITY7_PREFIX:-/usr/local}"
+SHARE_DIR="${PREFIX}/share/unity7-wayland"
+
+# Ensure a live D-Bus user session exists when launched outside systemd user bus
+if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && command -v dbus-run-session >/dev/null 2>&1; then
+  exec dbus-run-session -- "$0" "$@"
+fi
+
+export XDG_SESSION_TYPE="wayland"
+export XKB_DEFAULT_LAYOUT="tr"
+export LANG="${LANG:-tr_TR.UTF-8}"
+export XDG_CURRENT_DESKTOP="Unity:Unity7"
+export XDG_SESSION_DESKTOP="unity7-wayland"
+export DESKTOP_SESSION="unity7-wayland"
+export GTK_MODULES="${GTK_MODULES:-appmenu-gtk-module}"
+export GDK_BACKEND="wayland,x11"
+export QT_QPA_PLATFORM="wayland;xcb"
+export MOZ_ENABLE_WAYLAND=1
+unset GTK_CSD || true
+
+export GSETTINGS_SCHEMA_DIR="${SHARE_DIR}/schemas"
+export UNITY_SHELL_ASSETS_DIR="${SHARE_DIR}/assets"
+export UNITY_LOCALE_DIR="${PREFIX}/share/locale"
+export BAMF_EXTRA_APPLICATIONS_DIR="${PREFIX}/share/applications"
+export PATH="${PREFIX}/bin:${PATH}"
+
+# NOTE: Do NOT force WLR_BACKENDS in a real GDM3 DRM/KMS login session;
+# wlroots automatically uses libseat + DRM/KMS + libinput on hardware VTs.
+
+SESSION_LOG_DIR="${XDG_RUNTIME_DIR:-/tmp}/unity7-wayland"
+mkdir -p "${SESSION_LOG_DIR}"
+
+STARTUP_SCRIPT="
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+  dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP GTK_MODULES >/dev/null 2>&1 || true
+fi
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP GTK_MODULES >/dev/null 2>&1 || true
+fi
+'${PREFIX}/bin/bamfdaemon-wayland' >'${SESSION_LOG_DIR}/bamfdaemon.log' 2>&1 &
+BAMF_PID=\$!
+'${PREFIX}/bin/unity-panel-service-wayland' >'${SESSION_LOG_DIR}/panel-service.log' 2>&1 &
+PANEL_PID=\$!
+trap 'kill \$BAMF_PID \$PANEL_PID 2>/dev/null || true' EXIT INT TERM
+wait
+"
+
+cleanup_session_env() {
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup_session_env EXIT
+
+exec "${PREFIX}/bin/unity7-compositor" --startup "${STARTUP_SCRIPT}" "$@"

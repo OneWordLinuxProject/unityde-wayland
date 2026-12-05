@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=System Settings
+Name[tr]=Sistem Ayarları
+Comment=Unity 7.4.5 Wayland System Settings
+Comment[tr]=Unity 7.4.5 Wayland Sistem Ayarları
+Exec=unity-wayland-settings
+Icon=preferences-system
+Terminal=false
+StartupNotify=true
+StartupWMClass=unity-wayland-settings
+Categories=GNOME;GTK;Settings;
+OnlyShowIn=Unity;

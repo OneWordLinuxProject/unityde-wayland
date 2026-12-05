@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Ubuntu Unity 7 (Wayland)
+Name[tr]=Ubuntu Unity 7 (Wayland)
+Comment=Log in using the Ubuntu Unity 7.4.5 Wayland Desktop Environment
+Comment[tr]=Ubuntu Unity 7.4.5 Wayland Masaüstü Ortamı ile oturum açın
+Exec=/usr/local/bin/unity7-wayland-session
+TryExec=/usr/local/bin/unity7-compositor
+Type=Application
+DesktopNames=Unity;Unity7
+X-Ubuntu-Gettext-Domain=unity7-wayland

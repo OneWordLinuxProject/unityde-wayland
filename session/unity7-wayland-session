@@ -21,15 +21,25 @@ export QT_QPA_PLATFORM="wayland;xcb"
 export MOZ_ENABLE_WAYLAND=1
 unset GTK_CSD || true
 if [[ -n "${LD_PRELOAD:-}" ]]; then
-  LD_PRELOAD="$(echo "$LD_PRELOAD" | tr ':' '\n' | grep -v 'libgtk-nocsd' | paste -sd: -)"
-  if [[ -z "${LD_PRELOAD}" ]]; then unset LD_PRELOAD; else export LD_PRELOAD; fi
+  _clean_preload=""
+  IFS=': ' read -r -a _preload_items <<< "${LD_PRELOAD}"
+  for _item in "${_preload_items[@]}"; do
+    [[ -z "${_item}" || "${_item}" == *libgtk-nocsd* ]] && continue
+    _clean_preload="${_clean_preload:+${_clean_preload}:}${_item}"
+  done
+  if [[ -z "${_clean_preload}" ]]; then
+    unset LD_PRELOAD
+  else
+    export LD_PRELOAD="${_clean_preload}"
+  fi
+  unset _clean_preload _preload_items _item
 fi
 
 export UNITY_GSETTINGS_SCHEMA_DIR="${SHARE_DIR}/schemas"
 export UNITY_SHELL_ASSETS_DIR="${SHARE_DIR}/assets"
 export UNITY_LOCALE_DIR="${PREFIX}/share/locale"
 export BAMF_EXTRA_APPLICATIONS_DIR="${PREFIX}/share/applications"
-export PATH="${PREFIX}/bin:${PATH}"
+export PATH="${PREFIX}/bin:${PATH:-/usr/bin:/bin}"
 
 # NOTE: Do NOT force WLR_BACKENDS in a real GDM3 DRM/KMS login session;
 # wlroots automatically uses libseat + DRM/KMS + libinput on hardware VTs.

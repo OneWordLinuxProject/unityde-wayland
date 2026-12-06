@@ -617,6 +617,32 @@ bool PanelView::HandlePointerMotion(double lx, double ly)
   }
 
   bool inside = (ly >= 0.0 && ly < kPanelHeight && lx >= 0.0 && lx < screen_geo_.width);
+  if (inside && popup_kind_ != PopupKind::NONE)
+  {
+    if (popup_kind_ == PopupKind::APPMENU)
+    {
+      for (auto const& mb : appmenu_boxes_)
+      {
+        if (mb.rect.IsInside(pt) && mb.item_id != popup_appmenu_id_)
+        {
+          OpenAppMenuPopup(mb, popup_wid_);
+          return true;
+        }
+      }
+    }
+    else if (popup_kind_ == PopupKind::INDICATOR && !dragging_volume_slider_)
+    {
+      for (auto const& ind : indicator_boxes_)
+      {
+        if (ind.hit_rect.IsInside(pt) && ind.id != popup_indicator_id_)
+        {
+          OpenIndicatorPopup(ind);
+          return true;
+        }
+      }
+    }
+  }
+
   if (inside != pointer_inside_)
   {
     pointer_inside_ = inside;

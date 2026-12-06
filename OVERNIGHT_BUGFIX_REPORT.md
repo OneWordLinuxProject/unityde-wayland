@@ -52,8 +52,26 @@
 
 ## Dalga 2 (Wave 2) — Odak Geçişi, Pencere Yerleşimi, Dash Tekilleştirme ve Panel Geçişi
 
-1. **Kapanan/Küçültülen Pencere Sonrası Otomatik Odak Geçişi (`WaylandWindowManager.cpp`)** — Planlandı / Uygulanıyor
-2. **Nezih Pencere Yerleşimi ve Çalışma Alanı Kenar Koruması (`WaylandWindowManager.cpp`)** — Planlandı / Uygulanıyor
-3. **Dash `.desktop` Katalog Tekilleştirmesi (Çift `Claude` İkonu Düzeltmesi) (`DashView.cpp`)** — Planlandı / Uygulanıyor
-4. **Üst Panel Açıkken Fareyle Gezerek Menüler/Göstergeler Arası Hızlı Geçiş (`PanelView.cpp`)** — Planlandı / Uygulanıyor
-5. **`--smoke-exit` Komut Satırı Takma Adı Desteği (`main.cpp`)** — Planlandı / Uygulanıyor
+### Düzeltilen Hatalar ve Doğrulama Durumu
+
+1. **Kapanan/Küçültülen Pencere Sonrası Otomatik Odak Geçişi (`WaylandWindowManager.h`, `WaylandWindowManager.cpp`) — Tamamlandı ve Doğrulandı**
+   - Etkin pencere kapatıldığında (`OnWindowUnmapped` / `OnWindowDestroyed`) `FocusNextTopmostWindow()` mevcut masaüstündeki (yoksa diğer masaüstlerindeki) en üstteki küçültülmemiş pencereyi otomatik olarak etkinleştiriyor; pencere kalmadıysa `window_focus_changed(0)` ile paneli temizliyor.
+
+2. **Nezih Pencere Yerleşimi ve Çalışma Alanı Kenar Koruması (`WaylandWindowManager.cpp`) — Tamamlandı ve Doğrulandı**
+   - Yeni açılan pencereler artık Launcher/Panel kenarına sıfır yapışmak yerine `(workarea.x + 28, workarea.y + 20)` boşlukla açılıyor; çakışan pencereler `(+36, +32)` basamaklanıyor ve sağ/alt çalışma alanı sınırları içinde tutuluyor.
+
+3. **Dash `.desktop` Katalog Tekilleştirmesi (`DashView.cpp`) — Tamamlandı ve Doğrulandı**
+   - `IndexCatalog()` içinde `seen_files` ve normalleştirilmiş `ToLower(name) + "|" + ToLower(clean_exec)` tabanlı `seen_entries` filtresi eklendi; `wave2_dash_dedup_tr.png` ekran görüntüsünde yinelenen `Claude` simgesinin tamamen kalktığı görsel olarak doğrulandı.
+
+4. **Üst Panel Açıkken Fareyle Gezerek Menüler/Göstergeler Arası Hızlı Geçiş (`PanelView.cpp`) — Tamamlandı ve Doğrulandı**
+   - Bir Global Menu veya Sistem Göstergesi açılır penceresi açıkken imleç üst paneldeki başka bir menü başlığına/göstergesine kaydırıldığında ek tıklama gerektirmeden anında o açılır pencereye geçiliyor.
+
+5. **`--smoke-exit` Komut Satırı Takma Adı Desteği (`compositor-core/src/main.cpp`) — Tamamlandı ve Doğrulandı**
+   - Hem `--smoke-exit-ms` hem de `--smoke-exit` parametreleri tanınır hale getirildi.
+
+### Dalga 2 Doğrulama Özeti
+- **Derleme:** `compositor-core`, `unity-shell` ve tüm bağımlı hedefler sıfır uyarı/hata ile derlendi.
+- **Birim Testleri (5/5 PASS):** `nux-wayland`, `bamf-matcher-unit`, `test_settings_unit`, `test_shell_unit` (yeni `TestWave2DashDedupAndPanelHoverSwitch` dahil), `test_wm_unit`.
+- **Görsel Doğrulama:** `wave2_dash_dedup_tr.png` 2 saniyede alındı ve görsel olarak incelendi (`Claude` artık tekil, saat `6 Aralık Pazar, 09:18`, Türkçe arayüz tam).
+- **Sisteme Kurulum Notu:** Yapılan tüm iyileştirmeleri kurulu GDM3 oturumuna uygulamak için `sudo ./install-gdm3-session.sh` çalıştırılabilir.
+

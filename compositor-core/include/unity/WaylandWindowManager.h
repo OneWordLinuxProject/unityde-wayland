@@ -98,6 +98,7 @@ private:
   };
 
   void UpdateWorkspaceVisibility();
+  void FocusNextTopmostWindow();
 
   uw_compositor_t* comp_;
   std::unordered_map<Window, TrackedWindow> windows_;

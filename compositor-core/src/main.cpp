@@ -837,7 +837,9 @@ int main(int argc, char** argv)
   {
     if (std::strcmp(argv[i], "--startup") == 0 && i + 1 < argc)
       startup_cmd = argv[++i];
-    else if (std::strcmp(argv[i], "--smoke-exit-ms") == 0 && i + 1 < argc)
+    else if ((std::strcmp(argv[i], "--smoke-exit-ms") == 0 ||
+              std::strcmp(argv[i], "--smoke-exit") == 0) &&
+             i + 1 < argc)
       smoke_exit_ms = std::atoi(argv[++i]);
     else if (std::strcmp(argv[i], "--smoke-exercise-wm") == 0)
       smoke_exercise = true;

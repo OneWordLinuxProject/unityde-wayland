@@ -58,14 +58,14 @@ void WaylandWindowManager::OnWindowMapped(uw_window_t* win)
   uw_box_t box = uw_window_geometry(win);
   nux::Geometry workarea = GetWorkAreaGeometry(id);
 
-  // Place new windows inside workarea (not under Launcher or Top Panel), matching tryNotIntersectUI
-  if (box.x < workarea.x)
-    box.x = workarea.x;
-  if (box.y < workarea.y)
-    box.y = workarea.y;
+  // Give new windows comfortable breathing margin from Launcher & Top Panel
+  if (box.x <= workarea.x)
+    box.x = workarea.x + 28;
+  if (box.y <= workarea.y)
+    box.y = workarea.y + 20;
 
-  // Cascade multiple windows slightly so titlebars stay reachable (+28,+28)
-  for (int attempt = 0; attempt < 10; ++attempt)
+  // Cascade multiple windows cleanly (+36, +32) and clamp inside workarea
+  for (int attempt = 0; attempt < 12; ++attempt)
   {
     bool overlaps = false;
     for (auto const& [oid, otw] : windows_)
@@ -73,7 +73,7 @@ void WaylandWindowManager::OnWindowMapped(uw_window_t* win)
       if (oid == id || !otw.handle || !uw_window_is_mapped(otw.handle))
         continue;
       uw_box_t ob = uw_window_geometry(otw.handle);
-      if (std::abs(ob.x - box.x) < 16 && std::abs(ob.y - box.y) < 16)
+      if (std::abs(ob.x - box.x) < 20 && std::abs(ob.y - box.y) < 20)
       {
         overlaps = true;
         break;
@@ -81,13 +81,20 @@ void WaylandWindowManager::OnWindowMapped(uw_window_t* win)
     }
     if (!overlaps)
       break;
-    box.x += 28;
-    box.y += 28;
-    if (box.x + 220 > workarea.x + workarea.width)
-      box.x = workarea.x + 24;
-    if (box.y + 180 > workarea.y + workarea.height)
-      box.y = workarea.y + 24;
+    box.x += 36;
+    box.y += 32;
+    if (box.x + std::max(box.width, 240) > workarea.x + workarea.width - 16)
+      box.x = workarea.x + 28;
+    if (box.y + std::max(box.height, 180) > workarea.y + workarea.height - 16)
+      box.y = workarea.y + 20;
   }
+
+  int span_w = (box.width > 0) ? box.width : 240;
+  int span_h = (box.height > 0) ? box.height : 180;
+  int max_x = std::max(workarea.x, workarea.x + workarea.width - span_w);
+  int max_y = std::max(workarea.y, workarea.y + workarea.height - span_h);
+  box.x = std::clamp(box.x, workarea.x, max_x);
+  box.y = std::clamp(box.y, workarea.y, max_y);
 
   uw_window_move(win, box.x, box.y);
 
@@ -102,12 +109,38 @@ void WaylandWindowManager::OnWindowMapped(uw_window_t* win)
   window_mapped.emit(id);
 }
 
+void WaylandWindowManager::FocusNextTopmostWindow()
+{
+  Window fallback = 0;
+  for (auto it = stacking_order_.rbegin(); it != stacking_order_.rend(); ++it)
+  {
+    Window cand = *it;
+    uw_window_t* h = LookupHandle(cand);
+    if (!h || !uw_window_is_mapped(h) || uw_window_is_minimized(h))
+      continue;
+    if (IsWindowOnCurrentDesktop(cand))
+    {
+      Activate(cand);
+      return;
+    }
+    if (fallback == 0)
+      fallback = cand;
+  }
+  if (fallback != 0)
+  {
+    Activate(fallback);
+    return;
+  }
+  window_focus_changed.emit(0);
+}
+
 void WaylandWindowManager::OnWindowUnmapped(uw_window_t* win)
 {
   if (!win)
     return;
   Window id = uw_window_id(win);
-  if (active_window_ == id)
+  bool was_active = (active_window_ == id);
+  if (was_active)
     active_window_ = 0;
 
   stacking_order_.erase(
@@ -115,6 +148,8 @@ void WaylandWindowManager::OnWindowUnmapped(uw_window_t* win)
     stacking_order_.end());
 
   window_unmapped.emit(id);
+  if (was_active)
+    FocusNextTopmostWindow();
 }
 
 void WaylandWindowManager::OnWindowDestroyed(uw_window_t* win)
@@ -122,13 +157,16 @@ void WaylandWindowManager::OnWindowDestroyed(uw_window_t* win)
   if (!win)
     return;
   Window id = uw_window_id(win);
-  if (active_window_ == id)
+  bool was_active = (active_window_ == id);
+  if (was_active)
     active_window_ = 0;
 
   stacking_order_.erase(
     std::remove(stacking_order_.begin(), stacking_order_.end(), id),
     stacking_order_.end());
   windows_.erase(id);
+  if (was_active)
+    FocusNextTopmostWindow();
 }
 
 void WaylandWindowManager::OnWindowFocused(uw_window_t* win)

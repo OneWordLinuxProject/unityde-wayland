@@ -402,6 +402,56 @@ void TestWave1Utf8InputDashSearchPanelToggleAndModifiers()
   std::cout << "[PASS] TestWave1Utf8InputDashSearchPanelToggleAndModifiers\n";
 }
 
+void TestWave2DashDedupAndPanelHoverSwitch()
+{
+  // 1) Dash .desktop deduplication across identical files/name+exec
+  unity::i18n::SetLanguageOverride("en_US.UTF-8");
+  namespace fs = std::filesystem;
+  fs::path tmp_apps = fs::temp_directory_path() / "unity7_wave2_dedup";
+  fs::remove_all(tmp_apps);
+  fs::create_directories(tmp_apps);
+  {
+    std::ofstream d1(tmp_apps / "uniq-app-a.desktop");
+    d1 << "[Desktop Entry]\nType=Application\nName=UniqWave2App\nExec=/usr/bin/uniq-wave2 %u\nIcon=utilities-terminal\n";
+    std::ofstream d2(tmp_apps / "uniq-app-b.desktop");
+    d2 << "[Desktop Entry]\nType=Application\nName=UniqWave2App\nExec=/usr/bin/uniq-wave2 %F\nIcon=utilities-terminal\n";
+  }
+  char const* old_extra = std::getenv("BAMF_EXTRA_APPLICATIONS_DIR");
+  std::string old_extra_s = old_extra ? old_extra : "";
+  setenv("BAMF_EXTRA_APPLICATIONS_DIR", tmp_apps.c_str(), 1);
+
+  unity::shell::BGHash bghash;
+  unity::shell::DashView dash(bghash, nullptr);
+  dash.Relayout(nux::Geometry(0, 0, 1280, 800), 66, 24);
+  dash.RefreshLocale();
+  dash.Show(unity::shell::DashView::Scope::APPLICATIONS);
+  dash.SetSearchQuery("uniqwave2app");
+  int count = 0;
+  for (auto const& r : dash.CurrentResults())
+  {
+    if (r.title == "UniqWave2App")
+      ++count;
+  }
+  assert(count == 1);
+  dash.Hide();
+
+  if (old_extra) setenv("BAMF_EXTRA_APPLICATIONS_DIR", old_extra_s.c_str(), 1);
+  else unsetenv("BAMF_EXTRA_APPLICATIONS_DIR");
+  fs::remove_all(tmp_apps);
+
+  // 2) PanelView smooth hover-switching from open "session" indicator to "datetime"
+  unity::WaylandWindowManager wm(nullptr);
+  unity::shell::BamfClient bamf(wm);
+  unity::shell::PanelView panel(wm, bamf, nullptr);
+  panel.Relayout(nux::Geometry(0, 0, 1280, 800));
+  assert(panel.OpenIndicatorById("session"));
+  assert(panel.OpenIndicatorId() == "session");
+  assert(panel.HandlePointerMotion(1210.0, 10.0));
+  assert(panel.IsPopupOpen() && panel.OpenIndicatorId() == "datetime");
+
+  std::cout << "[PASS] TestWave2DashDedupAndPanelHoverSwitch\n";
+}
+
 } // namespace
 
 int main()
@@ -414,6 +464,7 @@ int main()
   TestBamfFavoritesAndDailyViews();
   TestTurkishLocalizationAndSettingsMatch();
   TestWave1Utf8InputDashSearchPanelToggleAndModifiers();
+  TestWave2DashDedupAndPanelHoverSwitch();
   std::cout << "ALL UNITY SHELL UNIT TESTS PASSED!\n";
   return 0;
 }

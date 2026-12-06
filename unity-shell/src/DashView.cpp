@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <gio/gio.h>
 #include <glib.h>
+#include <unordered_set>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 namespace unity
@@ -204,6 +205,9 @@ void DashView::IndexCatalog()
   app_dirs.emplace_back("/usr/local/share/applications");
   app_dirs.emplace_back("/usr/share/applications");
 
+  std::unordered_set<std::string> seen_files;
+  std::unordered_set<std::string> seen_entries;
+
   for (auto const& dir : app_dirs)
   {
     std::error_code ec;
@@ -214,6 +218,8 @@ void DashView::IndexCatalog()
       if (ec)
         break;
       if (entry.path().extension() != ".desktop")
+        continue;
+      if (!seen_files.insert(entry.path().filename().string()).second)
         continue;
 
       GKeyFile* kf = g_key_file_new();
@@ -238,18 +244,23 @@ void DashView::IndexCatalog()
             kw = g_key_file_get_string(kf, "Desktop Entry", "Keywords", nullptr);
           if (name && exec)
           {
-            DashResultItem item;
-            item.kind = DashResultItem::APPLICATION;
-            item.title = name;
-            item.subtitle = comment ? comment : i18n::Tr("Application");
-            if (kw && *kw)
-              item.subtitle += std::string(" (") + kw + ")";
-            if (cats && *cats)
-              item.subtitle += std::string(" [") + cats + "]";
-            item.icon = icon ? icon : "application-x-executable";
-            item.uri_or_exec = CleanExecCommand(exec);
-            item.desktop_file = entry.path().string();
-            app_catalog_.push_back(std::move(item));
+            std::string clean_exec = CleanExecCommand(exec);
+            std::string dedup_key = ToLower(name) + "|" + ToLower(clean_exec);
+            if (seen_entries.insert(dedup_key).second)
+            {
+              DashResultItem item;
+              item.kind = DashResultItem::APPLICATION;
+              item.title = name;
+              item.subtitle = comment ? comment : i18n::Tr("Application");
+              if (kw && *kw)
+                item.subtitle += std::string(" (") + kw + ")";
+              if (cats && *cats)
+                item.subtitle += std::string(" [") + cats + "]";
+              item.icon = icon ? icon : "application-x-executable";
+              item.uri_or_exec = std::move(clean_exec);
+              item.desktop_file = entry.path().string();
+              app_catalog_.push_back(std::move(item));
+            }
           }
           g_free(name);
           g_free(comment);

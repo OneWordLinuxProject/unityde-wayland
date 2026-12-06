@@ -3,6 +3,7 @@
 #include <libinput.h>
 #include <wlr/backend/libinput.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
+#include <wlr/types/wlr_primary_selection.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_viewporter.h>
@@ -215,6 +216,8 @@ struct uw_compositor {
   struct wlr_xcursor_manager* cursor_mgr;
   struct wlr_cursor_shape_manager_v1* cursor_shape_mgr;
   struct wl_listener cursor_shape_request;
+  struct wl_listener request_set_selection;
+  struct wl_listener request_set_primary_selection;
   uint32_t current_mods;
   bool override_cursor;
 
@@ -612,6 +615,18 @@ static void CursorShapeRequest(struct wl_listener* listener, void* data) {
     char const* name = wlr_cursor_shape_v1_name(ev->shape);
     wlr_cursor_set_xcursor(comp->cursor, comp->cursor_mgr, name ? name : "default");
   }
+}
+
+static void SeatRequestSetSelection(struct wl_listener* listener, void* data) {
+  struct uw_compositor* comp = wl_container_of(listener, comp, request_set_selection);
+  struct wlr_seat_request_set_selection_event* ev = data;
+  wlr_seat_set_selection(comp->seat, ev->source, ev->serial);
+}
+
+static void SeatRequestSetPrimarySelection(struct wl_listener* listener, void* data) {
+  struct uw_compositor* comp = wl_container_of(listener, comp, request_set_primary_selection);
+  struct wlr_seat_request_set_primary_selection_event* ev = data;
+  wlr_seat_set_primary_selection(comp->seat, ev->source, ev->serial);
 }
 
 // ---------- XDG Toplevel + Foreign Toplevel ----------
@@ -1715,6 +1730,10 @@ uw_compositor_t* uw_compositor_create(uw_callbacks_t const* cbs) {
   wl_signal_add(&comp->cursor->events.frame, &comp->cursor_frame);
   comp->request_set_cursor.notify = SeatRequestSetCursor;
   wl_signal_add(&comp->seat->events.request_set_cursor, &comp->request_set_cursor);
+  comp->request_set_selection.notify = SeatRequestSetSelection;
+  wl_signal_add(&comp->seat->events.request_set_selection, &comp->request_set_selection);
+  comp->request_set_primary_selection.notify = SeatRequestSetPrimarySelection;
+  wl_signal_add(&comp->seat->events.request_set_primary_selection, &comp->request_set_primary_selection);
 
   clock_gettime(CLOCK_MONOTONIC, &comp->last_tick_ts);
   comp->tick_timer = wl_event_loop_add_timer(comp->event_loop, OnFrameTickTimer, comp);
@@ -1778,6 +1797,8 @@ void uw_compositor_destroy(uw_compositor_t* comp) {
   SAFE_WL_LIST_REMOVE(&comp->cursor_frame.link);
   SAFE_WL_LIST_REMOVE(&comp->request_set_cursor.link);
   SAFE_WL_LIST_REMOVE(&comp->cursor_shape_request.link);
+  SAFE_WL_LIST_REMOVE(&comp->request_set_selection.link);
+  SAFE_WL_LIST_REMOVE(&comp->request_set_primary_selection.link);
 
   if (comp->cursor_mgr) wlr_xcursor_manager_destroy(comp->cursor_mgr);
   if (comp->cursor) wlr_cursor_destroy(comp->cursor);

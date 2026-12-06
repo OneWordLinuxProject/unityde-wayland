@@ -572,7 +572,7 @@ static void CursorButton(struct wl_listener* listener, void* data) {
 
   if (pressed) {
     uw_window_t* hit = uw_compositor_window_at(comp, comp->cursor->x, comp->cursor->y);
-    if (hit) {
+    if (hit && !hit->active) {
       uw_window_activate(hit, true);
     }
   }
@@ -716,37 +716,36 @@ static void SyncWindowDecorationLayout(uw_window_t* win) {
   bool client_has_outline = HasClientOutlineAppId(aid);
   int32_t cw = win->content_w > 0 ? win->content_w : (win->geo.width > 0 ? win->geo.width : 640);
   int32_t ch = win->content_h > 0 ? win->content_h : (win->geo.height > 0 ? win->geo.height : 480);
-  int32_t gx = 0, gy = 0;
-  if (win->xdg_toplevel && win->xdg_toplevel->base) {
-    gx = win->xdg_toplevel->base->geometry.x;
-    gy = win->xdg_toplevel->base->geometry.y;
-  }
 
   if (active_ssd) {
     int32_t bpx = client_has_outline ? 0 : UW_SSD_BORDER_PX;
     win->geo.width = cw + 2 * bpx;
     win->geo.height = ch + UW_SSD_TITLEBAR_H + bpx;
     if (win->surface_tree)
-      wlr_scene_node_set_position(&win->surface_tree->node, bpx - gx, UW_SSD_TITLEBAR_H - gy);
+      wlr_scene_node_set_position(&win->surface_tree->node, bpx, UW_SSD_TITLEBAR_H);
     if (win->titlebar_buf) {
       wlr_scene_node_set_position(&win->titlebar_buf->node, 0, 0);
       wlr_scene_node_set_enabled(&win->titlebar_buf->node, win->mapped);
+      wlr_scene_node_raise_to_top(&win->titlebar_buf->node);
     }
     if (!client_has_outline) {
       if (win->border_rects[0]) {
         wlr_scene_node_set_position(&win->border_rects[0]->node, 0, UW_SSD_TITLEBAR_H);
         wlr_scene_rect_set_size(win->border_rects[0], UW_SSD_BORDER_PX, ch);
         wlr_scene_node_set_enabled(&win->border_rects[0]->node, win->mapped);
+        wlr_scene_node_raise_to_top(&win->border_rects[0]->node);
       }
       if (win->border_rects[1]) {
         wlr_scene_node_set_position(&win->border_rects[1]->node, UW_SSD_BORDER_PX + cw, UW_SSD_TITLEBAR_H);
         wlr_scene_rect_set_size(win->border_rects[1], UW_SSD_BORDER_PX, ch);
         wlr_scene_node_set_enabled(&win->border_rects[1]->node, win->mapped);
+        wlr_scene_node_raise_to_top(&win->border_rects[1]->node);
       }
       if (win->border_rects[2]) {
         wlr_scene_node_set_position(&win->border_rects[2]->node, 0, UW_SSD_TITLEBAR_H + ch);
         wlr_scene_rect_set_size(win->border_rects[2], cw + 2 * UW_SSD_BORDER_PX, UW_SSD_BORDER_PX);
         wlr_scene_node_set_enabled(&win->border_rects[2]->node, win->mapped);
+        wlr_scene_node_raise_to_top(&win->border_rects[2]->node);
       }
       if (win->border_rects[3]) {
         wlr_scene_node_set_enabled(&win->border_rects[3]->node, false);
@@ -761,7 +760,7 @@ static void SyncWindowDecorationLayout(uw_window_t* win) {
     win->geo.width = cw;
     win->geo.height = ch;
     if (win->surface_tree)
-      wlr_scene_node_set_position(&win->surface_tree->node, -gx, -gy);
+      wlr_scene_node_set_position(&win->surface_tree->node, 0, 0);
     if (win->titlebar_buf)
       wlr_scene_node_set_enabled(&win->titlebar_buf->node, false);
     for (int i = 0; i < 4; ++i) {
@@ -1910,8 +1909,11 @@ void uw_window_set_geometry(uw_window_t* win, uw_box_t box) {
   }
   win->geo.x = box.x;
   win->geo.y = box.y;
-  if (cw > 0) win->content_w = cw;
-  if (ch > 0) win->content_h = ch;
+  bool defer_xdg_size = (win->xdg_toplevel && win->mapped && win->content_w > 0 && win->content_h > 0);
+  if (!defer_xdg_size) {
+    if (cw > 0) win->content_w = cw;
+    if (ch > 0) win->content_h = ch;
+  }
   if (win->scene_tree)
     wlr_scene_node_set_position(&win->scene_tree->node, box.x, box.y);
   SyncWindowDecorationLayout(win);

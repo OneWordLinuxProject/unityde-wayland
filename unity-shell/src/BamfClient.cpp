@@ -33,7 +33,8 @@ void BamfClient::FinishAsyncCall(AsyncRefreshContext* ac)
   {
     for (auto& a : ac->fetched_apps)
       ac->self->LoadDesktopInfoFallback(a);
-    ac->self->apps_ = ac->self->BuildMergedApps(ac->fetched_apps, ac->active_app_path);
+    ac->self->last_bamf_apps_ = ac->fetched_apps;
+    ac->self->apps_ = ac->self->BuildMergedApps(ac->self->last_bamf_apps_, ac->active_app_path);
     ac->self->active_app_path_ = ac->active_app_path;
     ac->self->changed.emit();
   }
@@ -771,7 +772,8 @@ void BamfClient::StartAsyncRefresh()
           {
             if (*c2->alive)
             {
-              c2->self->apps_ = c2->self->BuildMergedApps(c2->fetched_apps, c2->active_app_path);
+              c2->self->last_bamf_apps_ = c2->fetched_apps;
+              c2->self->apps_ = c2->self->BuildMergedApps(c2->self->last_bamf_apps_, c2->active_app_path);
               c2->self->active_app_path_ = c2->active_app_path;
               c2->self->changed.emit();
             }
@@ -854,7 +856,7 @@ void BamfClient::StartAsyncRefresh()
 
 void BamfClient::Refresh()
 {
-  apps_ = BuildMergedApps({}, "");
+  apps_ = BuildMergedApps(last_bamf_apps_, active_app_path_);
   changed.emit();
 
   gchar* owner = matcher_proxy_ ? g_dbus_proxy_get_name_owner(matcher_proxy_) : nullptr;

@@ -92,6 +92,7 @@ private:
 
   std::vector<std::string> favorites_;
   std::vector<BamfAppInfo> apps_;
+  std::vector<BamfAppInfo> last_bamf_apps_;
   std::string active_app_path_;
   std::unordered_map<std::string, LauncherEntryState> launcher_entries_;
 };

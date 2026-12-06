@@ -43,6 +43,7 @@ public:
   bool HandlePointerMotion(double lx, double ly);
   bool HandlePointerButton(double lx, double ly, std::uint32_t button, bool pressed);
   bool ActivateShortcutNumber(int num_1_to_0); // Super+1..9, 0
+  bool GetAppTileCenter(std::string const& desktop_substr, int& out_x, int& out_y) const;
 
   static int constexpr kIconSize = 48;         // DEFAULT_ICON_SIZE = 48_em
   static int constexpr kTileSize = 54;         // tile_size = 54
@@ -80,6 +81,7 @@ private:
   void OpenQuicklistForApp(BamfAppInfo const& app, int anchor_y);
   void CloseQuicklist();
   void LaunchDesktopFile(std::string const& desktop_file);
+  void ActivateOrLaunchApp(BamfAppInfo const& app);
 
   WaylandWindowManager& wm_;
   BamfClient& bamf_;

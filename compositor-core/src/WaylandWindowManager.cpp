@@ -57,56 +57,74 @@ void WaylandWindowManager::OnWindowMapped(uw_window_t* win)
 
   uw_box_t box = uw_window_geometry(win);
   nux::Geometry workarea = GetWorkAreaGeometry(id);
-
-  // Give new windows comfortable breathing margin from Launcher & Top Panel
-  if (box.x <= workarea.x)
-    box.x = workarea.x + 28;
-  if (box.y <= workarea.y)
-    box.y = workarea.y + 20;
-
-  // Cascade multiple windows cleanly (+36, +32) and clamp inside workarea
-  for (int attempt = 0; attempt < 12; ++attempt)
-  {
-    bool overlaps = false;
-    for (auto const& [oid, otw] : windows_)
-    {
-      if (oid == id || !otw.handle || !uw_window_is_mapped(otw.handle))
-        continue;
-      uw_box_t ob = uw_window_geometry(otw.handle);
-      if (std::abs(ob.x - box.x) < 20 && std::abs(ob.y - box.y) < 20)
-      {
-        overlaps = true;
-        break;
-      }
-    }
-    if (!overlaps)
-      break;
-    box.x += 36;
-    box.y += 32;
-    if (box.x + std::max(box.width, 240) > workarea.x + workarea.width - 16)
-      box.x = workarea.x + 28;
-    if (box.y + std::max(box.height, 180) > workarea.y + workarea.height - 16)
-      box.y = workarea.y + 20;
-  }
-
-  int span_w = (box.width > 0) ? box.width : 240;
-  int span_h = (box.height > 0) ? box.height : 180;
-  int max_x = std::max(workarea.x, workarea.x + workarea.width - span_w);
-  int max_y = std::max(workarea.y, workarea.y + workarea.height - span_h);
-  box.x = std::clamp(box.x, workarea.x, max_x);
-  box.y = std::clamp(box.y, workarea.y, max_y);
-
-  uw_window_move(win, box.x, box.y);
+  bool initially_maximized = uw_window_is_maximized(win);
 
   TrackedWindow tw;
   tw.handle = win;
-  tw.saved_geo = nux::Geometry(box.x, box.y, box.width, box.height);
+
+  if (initially_maximized && !workarea.IsNull())
+  {
+    tw.was_maximized = true;
+    int def_w = std::min(960, std::max(320, workarea.width - 80));
+    int def_h = std::min(680, std::max(240, workarea.height - 60));
+    tw.saved_geo = nux::Geometry(
+      workarea.x + std::max(0, (workarea.width - def_w) / 2),
+      workarea.y + std::max(0, (workarea.height - def_h) / 2),
+      def_w, def_h);
+    uw_window_set_geometry(win, uw_box_t{workarea.x, workarea.y, workarea.width, workarea.height});
+  }
+  else
+  {
+    // Give new windows comfortable breathing margin from Launcher & Top Panel
+    if (box.x <= workarea.x)
+      box.x = workarea.x + 28;
+    if (box.y <= workarea.y)
+      box.y = workarea.y + 20;
+
+    // Cascade multiple windows cleanly (+36, +32) and clamp inside workarea
+    for (int attempt = 0; attempt < 12; ++attempt)
+    {
+      bool overlaps = false;
+      for (auto const& [oid, otw] : windows_)
+      {
+        if (oid == id || !otw.handle || !uw_window_is_mapped(otw.handle))
+          continue;
+        uw_box_t ob = uw_window_geometry(otw.handle);
+        if (std::abs(ob.x - box.x) < 20 && std::abs(ob.y - box.y) < 20)
+        {
+          overlaps = true;
+          break;
+        }
+      }
+      if (!overlaps)
+        break;
+      box.x += 36;
+      box.y += 32;
+      if (box.x + std::max(box.width, 240) > workarea.x + workarea.width - 16)
+        box.x = workarea.x + 28;
+      if (box.y + std::max(box.height, 180) > workarea.y + workarea.height - 16)
+        box.y = workarea.y + 20;
+    }
+
+    int span_w = (box.width > 0) ? box.width : 240;
+    int span_h = (box.height > 0) ? box.height : 180;
+    int max_x = std::max(workarea.x, workarea.x + workarea.width - span_w);
+    int max_y = std::max(workarea.y, workarea.y + workarea.height - span_h);
+    box.x = std::clamp(box.x, workarea.x, max_x);
+    box.y = std::clamp(box.y, workarea.y, max_y);
+
+    uw_window_move(win, box.x, box.y);
+    tw.saved_geo = nux::Geometry(box.x, box.y, box.width, box.height);
+  }
+
   windows_[id] = tw;
 
   if (std::find(stacking_order_.begin(), stacking_order_.end(), id) == stacking_order_.end())
     stacking_order_.push_back(id);
 
   window_mapped.emit(id);
+  if (initially_maximized)
+    window_maximized.emit(id);
 }
 
 void WaylandWindowManager::FocusNextTopmostWindow()

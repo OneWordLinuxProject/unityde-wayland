@@ -263,14 +263,97 @@ void BamfClient::Stop()
 namespace
 {
 
+std::string ToLowerAscii(std::string s)
+{
+  for (char& c : s)
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
+
 std::string DesktopBasenameLower(std::string const& p)
 {
   if (p.empty())
     return "";
-  std::string base = fs::path(p).filename().string();
-  for (char& c : base)
-    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return base;
+  return ToLowerAscii(fs::path(p).filename().string());
+}
+
+std::string CanonicalAppToken(std::string const& s)
+{
+  std::string low = ToLowerAscii(s);
+  if (low == "soffice" || low == "soffice.bin" || low == "libreoffice" || low == "libreoffice-startcenter")
+    return "libreoffice-startcenter";
+  if (low == "org.gnome.nautilus" || low == "nautilus")
+    return "org.gnome.nautilus";
+  if (low == "unity-wayland-settings" || low == "unity-control-center" ||
+      low == "gnome-control-center" || low == "org.unity7wayland.settings" ||
+      low == "org.gnome.settings")
+    return "unity-wayland-settings";
+  return low;
+}
+
+bool MatchWindowToDesktop(std::string const& desktop_file,
+                          std::string const& app_id,
+                          std::string const& title,
+                          std::string const& bamf_df)
+{
+  if (!bamf_df.empty() && !desktop_file.empty())
+  {
+    std::string b1 = CanonicalAppToken(fs::path(desktop_file).stem().string());
+    std::string b2 = CanonicalAppToken(fs::path(bamf_df).stem().string());
+    if (!b1.empty() && b1 == b2)
+      return true;
+  }
+
+  std::string aid_low = ToLowerAscii(app_id);
+  std::string aid_tok = CanonicalAppToken(app_id);
+  std::string df_stem = CanonicalAppToken(fs::path(desktop_file).stem().string());
+
+  if (!aid_tok.empty() && !df_stem.empty())
+  {
+    if (aid_tok == df_stem)
+      return true;
+    // Match "libreoffice-writer" against libreoffice-writer.desktop or soffice against startcenter/writer
+    if (aid_low == "soffice" && df_stem.rfind("libreoffice-", 0) == 0 &&
+        ToLowerAscii(title).find("calc") == std::string::npos &&
+        ToLowerAscii(title).find("impress") == std::string::npos &&
+        ToLowerAscii(title).find("draw") == std::string::npos &&
+        df_stem == "libreoffice-writer")
+      return true;
+    if (aid_low.find(df_stem) != std::string::npos || df_stem.find(aid_low) != std::string::npos)
+      return true;
+  }
+
+  if (!desktop_file.empty() && !aid_low.empty())
+  {
+    GKeyFile* kf = g_key_file_new();
+    bool matched = false;
+    if (g_key_file_load_from_file(kf, desktop_file.c_str(), G_KEY_FILE_NONE, nullptr))
+    {
+      if (gchar* wm_cls = g_key_file_get_string(kf, "Desktop Entry", "StartupWMClass", nullptr))
+      {
+        if (CanonicalAppToken(wm_cls) == aid_tok || ToLowerAscii(wm_cls) == aid_low)
+          matched = true;
+        g_free(wm_cls);
+      }
+      if (!matched)
+      {
+        if (gchar* ex = g_key_file_get_string(kf, "Desktop Entry", "Exec", nullptr))
+        {
+          std::string ex_str = ToLowerAscii(ex);
+          std::size_t sp = ex_str.find(' ');
+          std::string bin = fs::path(sp == std::string::npos ? ex_str : ex_str.substr(0, sp)).filename().string();
+          if (!bin.empty() && (CanonicalAppToken(bin) == aid_tok || aid_low == bin))
+            matched = true;
+          g_free(ex);
+        }
+      }
+    }
+    g_key_file_free(kf);
+    if (matched)
+      return true;
+  }
+
+  return false;
 }
 
 bool IsSystemSettingsKey(std::string const& low)
@@ -449,41 +532,46 @@ void BamfClient::LoadDesktopInfoFallback(BamfAppInfo& app) const
 std::vector<BamfAppInfo> BamfClient::BuildMergedApps(std::vector<BamfAppInfo> const& running_apps,
                                                      std::string const& active_path) const
 {
-  std::vector<BamfAppInfo> src_running = running_apps;
-  if (src_running.empty())
+  struct LiveWmWin
   {
-    Window active_w = wm_.GetActiveWindow();
-    for (Window id : wm_.GetWindowsInStackingOrder())
+    Window wid = 0;
+    std::string app_id;
+    std::string title;
+    std::string bamf_desktop;
+    std::string bamf_path;
+    bool active = false;
+    bool consumed = false;
+  };
+
+  std::vector<LiveWmWin> live_wins;
+  Window active_w = wm_.GetActiveWindow();
+  for (Window id : wm_.GetWindowsInStackingOrder())
+  {
+    if (!wm_.IsWindowMapped(id))
+      continue;
+    LiveWmWin lw;
+    lw.wid = id;
+    lw.app_id = wm_.GetWindowAppId(id);
+    lw.title = wm_.GetWindowName(id);
+    lw.active = (id == active_w);
+
+    // Enrich with resolved .desktop hint from bamfdaemon-wayland if it matches
+    for (auto const& ra : running_apps)
     {
-      if (!wm_.IsWindowMapped(id))
-        continue;
-      std::string app_id = wm_.GetWindowAppId(id);
-      std::string title = wm_.GetWindowName(id);
-      BamfAppInfo info;
-      info.bamf_path = "/local/window/" + std::to_string(id);
-      if (IsSystemSettingsKey(DesktopBasenameLower(app_id)))
+      bool exact_id = (std::find(ra.xids.begin(), ra.xids.end(), static_cast<std::uint32_t>(id)) != ra.xids.end());
+      if (exact_id ||
+          (!ra.desktop_file.empty() && MatchWindowToDesktop(ra.desktop_file, lw.app_id, lw.title, "")))
       {
-#ifdef UNITY_WAYLAND_SETTINGS_DESKTOP
-        info.desktop_file = UNITY_WAYLAND_SETTINGS_DESKTOP;
-#else
-        info.desktop_file = "/usr/share/applications/unity-wayland-settings.desktop";
-#endif
-        info.name = i18n::Tr("System Settings");
-        info.icon = "preferences-system";
+        lw.bamf_desktop = ra.desktop_file;
+        lw.bamf_path = ra.bamf_path;
+        if (!active_path.empty() && ra.bamf_path == active_path && active_w == 0)
+          lw.active = true;
+        break;
       }
-      else
-      {
-        info.name = !app_id.empty() ? app_id : (!title.empty() ? title : i18n::Tr("Application"));
-        info.icon = !app_id.empty() ? app_id : "application-x-executable";
-      }
-      info.running = true;
-      info.active = (id == active_w);
-      info.xids.push_back(static_cast<std::uint32_t>(id));
-      src_running.push_back(std::move(info));
     }
+    live_wins.push_back(std::move(lw));
   }
 
-  std::vector<bool> consumed(src_running.size(), false);
   std::vector<BamfAppInfo> out;
 
   // 1) Fixed slots for all pinned favorites first (never reorder on launch!)
@@ -512,52 +600,90 @@ std::vector<BamfAppInfo> BamfClient::BuildMergedApps(std::vector<BamfAppInfo> co
 
     bool const is_settings_slot = IsSystemSettingsKey(DesktopBasenameLower(fav));
 
-    for (std::size_t i = 0; i < src_running.size(); ++i)
+    for (auto& lw : live_wins)
     {
-      if (consumed[i])
+      if (lw.consumed)
         continue;
-      auto const& ra = src_running[i];
-      bool match = SameDesktopApp(fav, ra.desktop_file);
-      if (!match && is_settings_slot)
+      bool match = MatchWindowToDesktop(fav, lw.app_id, lw.title, lw.bamf_desktop);
+      if (!match && is_settings_slot &&
+          (IsSystemSettingsKey(DesktopBasenameLower(lw.app_id)) ||
+           lw.title == "System Settings" || lw.title == "Sistem Ayarları"))
       {
-        if (IsSystemSettingsKey(DesktopBasenameLower(ra.name)) ||
-            IsSystemSettingsKey(DesktopBasenameLower(ra.icon)) ||
-            ra.name == "System Settings" || ra.name == "Sistem Ayarları")
-        {
-          match = true;
-        }
-      }
-      if (!match && !ra.name.empty())
-      {
-        std::string fav_stem = fs::path(fav).stem().string();
-        std::string r_low = DesktopBasenameLower(ra.name);
-        std::string f_low = DesktopBasenameLower(fav_stem);
-        if (!f_low.empty() && !r_low.empty() &&
-            (f_low == r_low || f_low.find(r_low) != std::string::npos || r_low.find(f_low) != std::string::npos))
-        {
-          match = true;
-        }
+        match = true;
       }
       if (match)
       {
-        consumed[i] = true;
-        slot.bamf_path = ra.bamf_path;
-        slot.running = ra.running;
-        slot.active = slot.active || ra.active || (!active_path.empty() && ra.bamf_path == active_path);
-        slot.xids.insert(slot.xids.end(), ra.xids.begin(), ra.xids.end());
+        lw.consumed = true;
+        slot.running = true;
+        slot.active = slot.active || lw.active;
+        if (slot.bamf_path.empty())
+          slot.bamf_path = lw.bamf_path.empty() ? ("/local/window/" + std::to_string(lw.wid)) : lw.bamf_path;
+        std::uint32_t uid = static_cast<std::uint32_t>(lw.wid);
+        if (std::find(slot.xids.begin(), slot.xids.end(), uid) == slot.xids.end())
+          slot.xids.push_back(uid);
       }
     }
     out.push_back(std::move(slot));
   }
 
-  // 2) Non-favorite running apps follow below pinned favorites
-  for (std::size_t i = 0; i < src_running.size(); ++i)
+  // 2) Non-favorite running apps grouped by canonical desktop/app_id follow below pinned favorites
+  for (auto& lw : live_wins)
   {
-    if (consumed[i])
+    if (lw.consumed)
       continue;
-    BamfAppInfo extra = src_running[i];
+    lw.consumed = true;
+
+    std::string group_key = !lw.bamf_desktop.empty()
+      ? CanonicalDesktopKey(lw.bamf_desktop)
+      : (!lw.app_id.empty() ? CanonicalAppToken(lw.app_id) : ("wid:" + std::to_string(lw.wid)));
+
+    bool merged = false;
+    for (std::size_t i = 0; i < out.size(); ++i)
+    {
+      if (out[i].favorite)
+        continue;
+      std::string ek = !out[i].desktop_file.empty()
+        ? CanonicalDesktopKey(out[i].desktop_file)
+        : CanonicalAppToken(out[i].name);
+      if (!group_key.empty() && ek == group_key)
+      {
+        out[i].running = true;
+        out[i].active = out[i].active || lw.active;
+        std::uint32_t uid = static_cast<std::uint32_t>(lw.wid);
+        if (std::find(out[i].xids.begin(), out[i].xids.end(), uid) == out[i].xids.end())
+          out[i].xids.push_back(uid);
+        merged = true;
+        break;
+      }
+    }
+    if (merged)
+      continue;
+
+    BamfAppInfo extra;
     extra.favorite = false;
-    LoadDesktopInfoFallback(extra);
+    extra.running = true;
+    extra.active = lw.active;
+    extra.desktop_file = lw.bamf_desktop;
+    extra.bamf_path = lw.bamf_path.empty() ? ("/local/window/" + std::to_string(lw.wid)) : lw.bamf_path;
+    if (IsSystemSettingsKey(DesktopBasenameLower(lw.app_id)))
+    {
+#ifdef UNITY_WAYLAND_SETTINGS_DESKTOP
+      extra.desktop_file = UNITY_WAYLAND_SETTINGS_DESKTOP;
+#else
+      extra.desktop_file = "/usr/share/applications/unity-wayland-settings.desktop";
+#endif
+      extra.name = i18n::Tr("System Settings");
+      extra.icon = "preferences-system";
+    }
+    else
+    {
+      LoadDesktopInfoFallback(extra);
+      if (extra.name.empty())
+        extra.name = !lw.app_id.empty() ? lw.app_id : (!lw.title.empty() ? lw.title : i18n::Tr("Application"));
+      if (extra.icon.empty())
+        extra.icon = !lw.app_id.empty() ? lw.app_id : "application-x-executable";
+    }
+    extra.xids.push_back(static_cast<std::uint32_t>(lw.wid));
     out.push_back(std::move(extra));
   }
 

@@ -435,9 +435,11 @@ bool UnityShellController::HandlePointerButton(double lx, double ly, std::uint32
   }
   if (panel_.IsPopupOpen() && panel_.HandlePointerButton(lx, ly, button, pressed))
     return true;
-  if (launcher_.HandlePointerButton(lx, ly, button, pressed))
+  if (launcher_.IsQuicklistOpen() && launcher_.HandlePointerButton(lx, ly, button, pressed))
     return true;
   if (panel_.HandlePointerButton(lx, ly, button, pressed))
+    return true;
+  if (launcher_.HandlePointerButton(lx, ly, button, pressed))
     return true;
   if (hud_.HandlePointerButton(lx, ly, button, pressed))
     return true;

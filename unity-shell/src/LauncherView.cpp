@@ -187,7 +187,7 @@ bool LauncherView::HandlePointerMotion(double lx, double ly)
   }
 
   int new_tile = -1;
-  if (VisibleWidth() > 0 && lx < VisibleWidth())
+  if (VisibleWidth() > 0 && lx < VisibleWidth() && ly >= 24.0)
   {
     for (std::size_t i = 0; i < tiles_.size(); ++i)
     {
@@ -208,8 +208,10 @@ bool LauncherView::HandlePointerMotion(double lx, double ly)
 
 bool LauncherView::HandlePointerButton(double lx, double ly, std::uint32_t button, bool pressed)
 {
-  if (locked_ || !pressed)
+  if (locked_)
     return false;
+  if (!pressed)
+    return (VisibleWidth() > 0 && lx >= 0.0 && lx < VisibleWidth() && ly >= 24.0);
 
   nux::Point pt(static_cast<int>(lx), static_cast<int>(ly));
 
@@ -261,7 +263,7 @@ bool LauncherView::HandlePointerButton(double lx, double ly, std::uint32_t butto
     CloseQuicklist();
   }
 
-  if (VisibleWidth() <= 0 || lx >= VisibleWidth())
+  if (VisibleWidth() <= 0 || lx < 0.0 || lx >= VisibleWidth() || ly < 24.0)
     return false;
 
   std::vector<TileHitBox> tiles_snap = tiles_;
@@ -301,15 +303,43 @@ bool LauncherView::HandlePointerButton(double lx, double ly, std::uint32_t butto
       }
       if (button == BTN_LEFT)
       {
-        if (!t.app.xids.empty())
-          wm_.Activate(t.app.xids.back());
-        else if (!t.app.desktop_file.empty())
-          LaunchDesktopFile(t.app.desktop_file);
+        ActivateOrLaunchApp(t.app);
         return true;
       }
     }
   }
   return true;
+}
+
+void LauncherView::ActivateOrLaunchApp(BamfAppInfo const& app)
+{
+  std::vector<Window> valid_wids;
+  for (std::uint32_t raw_id : app.xids)
+  {
+    Window wid = static_cast<Window>(raw_id);
+    if (wm_.LookupHandle(wid) && wm_.IsWindowMapped(wid))
+      valid_wids.push_back(wid);
+  }
+  if (!valid_wids.empty())
+  {
+    Window target = valid_wids.back();
+    Window cur_active = wm_.GetActiveWindow();
+    if (valid_wids.size() > 1)
+    {
+      for (std::size_t i = 0; i < valid_wids.size(); ++i)
+      {
+        if (valid_wids[i] == cur_active)
+        {
+          target = valid_wids[(i + 1) % valid_wids.size()];
+          break;
+        }
+      }
+    }
+    wm_.Activate(target);
+    return;
+  }
+  if (!app.desktop_file.empty())
+    LaunchDesktopFile(app.desktop_file);
 }
 
 bool LauncherView::ActivateShortcutNumber(int num_1_to_0)
@@ -319,10 +349,24 @@ bool LauncherView::ActivateShortcutNumber(int num_1_to_0)
   {
     if (t.kind == TileHitBox::APP && t.shortcut_num == num_1_to_0)
     {
-      if (!t.app.xids.empty())
-        wm_.Activate(t.app.xids.back());
-      else if (!t.app.desktop_file.empty())
-        LaunchDesktopFile(t.app.desktop_file);
+      ActivateOrLaunchApp(t.app);
+      return true;
+    }
+  }
+  return false;
+}
+
+bool LauncherView::GetAppTileCenter(std::string const& desktop_substr, int& out_x, int& out_y) const
+{
+  for (auto const& t : tiles_)
+  {
+    if (t.kind != TileHitBox::APP)
+      continue;
+    if (t.app.desktop_file.find(desktop_substr) != std::string::npos ||
+        t.app.name.find(desktop_substr) != std::string::npos)
+    {
+      out_x = t.rect.x + t.rect.width / 2;
+      out_y = t.rect.y + t.rect.height / 2;
       return true;
     }
   }

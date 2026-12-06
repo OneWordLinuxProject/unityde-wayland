@@ -20,6 +20,10 @@ export GDK_BACKEND="wayland,x11"
 export QT_QPA_PLATFORM="wayland;xcb"
 export MOZ_ENABLE_WAYLAND=1
 unset GTK_CSD || true
+if [[ -n "${LD_PRELOAD:-}" ]]; then
+  LD_PRELOAD="$(echo "$LD_PRELOAD" | tr ':' '\n' | grep -v 'libgtk-nocsd' | paste -sd: -)"
+  if [[ -z "${LD_PRELOAD}" ]]; then unset LD_PRELOAD; else export LD_PRELOAD; fi
+fi
 
 export UNITY_GSETTINGS_SCHEMA_DIR="${SHARE_DIR}/schemas"
 export UNITY_SHELL_ASSETS_DIR="${SHARE_DIR}/assets"

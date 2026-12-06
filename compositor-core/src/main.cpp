@@ -45,6 +45,7 @@ struct CompositorApp
   bool smoke_stress_qa = false;
   bool smoke_turkish_demo = false;
   bool smoke_turkish_dash = false;
+  bool smoke_e2e_5step = false;
   int smoke_elapsed_ms = 0;
   int smoke_stage = 0;
   int daily_elapsed_ms = 0;
@@ -57,6 +58,10 @@ struct CompositorApp
   int qa_stage = 0;
   int tr_elapsed_ms = 0;
   int tr_stage = 0;
+  int e2e_elapsed_ms = 0;
+  int e2e_stage = 0;
+  unity::Window e2e_naut_wid = 0;
+  unity::Window e2e_lo_wid = 0;
   bool phase5_expect_resize = false;
   unity::Window daily_target_wid = 0;
   double last_pointer_x = 120.0;
@@ -813,6 +818,144 @@ void OnFrameTick(void* ud, uint32_t dt_ms)
       }
     }
   }
+
+  if (app->smoke_e2e_5step)
+  {
+    auto save_shot = [&](std::string const& name) {
+      if (app->screenshot_dir.empty())
+        return;
+      uw_box_t box = uw_compositor_get_primary_output_box(app->comp);
+      app->capture_rgba.resize(static_cast<std::size_t>(box.width * box.height * 4));
+      app->pending_save_path = app->screenshot_dir + "/" + name;
+      uw_compositor_request_capture(app->comp, app->capture_rgba.data(),
+                                    static_cast<int>(app->capture_rgba.size()));
+    };
+
+    app->e2e_elapsed_ms += static_cast<int>(dt_ms);
+
+    // Stage 0: Wait until both Nautilus and LibreOffice Writer have mapped (up to ~7s)
+    if (app->e2e_stage == 0 && app->pending_save_path.empty())
+    {
+      unity::Window naut = 0, lo = 0;
+      for (unity::Window id : app->wm->GetWindowsInStackingOrder())
+      {
+        if (!app->wm->IsWindowMapped(id))
+          continue;
+        std::string aid = app->wm->GetWindowAppId(id);
+        std::string ttl = app->wm->GetWindowName(id);
+        if (aid.find("Nautilus") != std::string::npos || aid.find("nautilus") != std::string::npos)
+          naut = id;
+        if (aid.find("libreoffice") != std::string::npos || aid == "soffice" ||
+            ttl.find("LibreOffice") != std::string::npos)
+          lo = id;
+      }
+      if (naut != 0 && lo != 0 && app->e2e_elapsed_ms >= 2500)
+      {
+        app->e2e_naut_wid = naut;
+        app->e2e_lo_wid = lo;
+        app->e2e_stage = 1;
+        app->e2e_elapsed_ms = 0;
+        uw_window_t* nh = app->wm->LookupHandle(naut);
+        uw_window_t* lh = app->wm->LookupHandle(lo);
+        uw_box_t ng = nh ? uw_window_geometry(nh) : uw_box_t{};
+        uw_box_t lg = lh ? uw_window_geometry(lh) : uw_box_t{};
+        std::cout << "[E2E STEP 1] Open: naut=" << naut << " (ssd=" << (nh && uw_window_has_ssd(nh))
+                  << ", " << ng.x << "," << ng.y << " " << ng.width << "x" << ng.height << ")"
+                  << " | lo=" << lo << " (max=" << (lh && uw_window_is_maximized(lh))
+                  << ", " << lg.x << "," << lg.y << " " << lg.width << "x" << lg.height << ")\n";
+        save_shot("wave3_step1_open.png");
+      }
+    }
+    // Stage 1: Switch to Nautilus via Dock icon click
+    else if (app->e2e_stage == 1 && app->e2e_elapsed_ms >= 450 && app->pending_save_path.empty())
+    {
+      app->e2e_stage = 2;
+      app->e2e_elapsed_ms = 0;
+      int tx = 33, ty = 116;
+      app->shell_ctrl->Launcher().GetAppTileCenter("Nautilus", tx, ty);
+      OnPointerButton(app, tx, ty, BTN_LEFT, true, 100);
+      OnPointerButton(app, tx, ty, BTN_LEFT, false, 120);
+      if (app->wm->GetActiveWindow() == app->e2e_naut_wid)
+        std::cout << "[PASS][E2E STEP 2] Dock click (" << tx << "," << ty << ") switched focus to Nautilus (wid=" << app->e2e_naut_wid << ")\n";
+      else
+        std::cout << "[FAIL][E2E STEP 2] Dock click (" << tx << "," << ty << ") active=" << app->wm->GetActiveWindow() << " expected=" << app->e2e_naut_wid << "\n";
+      save_shot("wave3_step2_switch_nautilus.png");
+    }
+    // Stage 2: Switch back to LibreOffice via Dock icon click
+    else if (app->e2e_stage == 2 && app->e2e_elapsed_ms >= 450 && app->pending_save_path.empty())
+    {
+      app->e2e_stage = 3;
+      app->e2e_elapsed_ms = 0;
+      int tx = 33, ty = 175;
+      app->shell_ctrl->Launcher().GetAppTileCenter("libreoffice", tx, ty);
+      OnPointerButton(app, tx, ty, BTN_LEFT, true, 200);
+      OnPointerButton(app, tx, ty, BTN_LEFT, false, 220);
+      if (app->wm->GetActiveWindow() == app->e2e_lo_wid)
+        std::cout << "[PASS][E2E STEP 3] Dock click (" << tx << "," << ty << ") switched focus to LibreOffice (wid=" << app->e2e_lo_wid << ")\n";
+      else
+        std::cout << "[FAIL][E2E STEP 3] Dock click (" << tx << "," << ty << ") active=" << app->wm->GetActiveWindow() << " expected=" << app->e2e_lo_wid << "\n";
+      save_shot("wave3_step3_switch_libreoffice.png");
+    }
+    // Stage 3: Switch to Nautilus, then click [X] on Nautilus unmaximized SSD titlebar!
+    else if (app->e2e_stage == 3 && app->e2e_elapsed_ms >= 450 && app->pending_save_path.empty())
+    {
+      app->e2e_stage = 4;
+      app->e2e_elapsed_ms = 0;
+      int tx = 33, ty = 116;
+      app->shell_ctrl->Launcher().GetAppTileCenter("Nautilus", tx, ty);
+      OnPointerButton(app, tx, ty, BTN_LEFT, true, 300);
+      OnPointerButton(app, tx, ty, BTN_LEFT, false, 320);
+
+      nux::Geometry ng = app->wm->GetWindowGeometry(app->e2e_naut_wid);
+      if (!app->wm->IsWindowMapped(app->e2e_naut_wid) || ng.width <= 0 || ng.height <= 0 ||
+          ng.x < 66 || ng.y < 24)
+      {
+        std::cout << "[FAIL][E2E STEP 4] Nautilus not mapped or invalid geometry ("
+                  << ng.x << "," << ng.y << " " << ng.width << "x" << ng.height << ")\n";
+      }
+      else
+      {
+        int cx = ng.x + 17;
+        int cy = ng.y + 14;
+        std::cout << "[E2E STEP 4] Clicking Nautilus SSD [X] at (" << cx << "," << cy << ")\n";
+        OnPointerMotion(app, cx, cy, 0, 0, 340);
+        OnPointerButton(app, cx, cy, BTN_LEFT, true, 350);
+        OnPointerButton(app, cx, cy, BTN_LEFT, false, 370);
+      }
+    }
+    // Stage 4: Wait for Nautilus close, verify, take shot, then click Top Panel [X] to close maximized LibreOffice!
+    else if (app->e2e_stage == 4 && app->e2e_elapsed_ms >= 900 && app->pending_save_path.empty())
+    {
+      app->e2e_stage = 5;
+      app->e2e_elapsed_ms = 0;
+      bool naut_gone = !app->wm->IsWindowMapped(app->e2e_naut_wid);
+      bool lo_alive = app->wm->IsWindowMapped(app->e2e_lo_wid);
+      bool focus_returned = (app->wm->GetActiveWindow() == app->e2e_lo_wid);
+      std::cout << ((naut_gone && lo_alive) ? "[PASS]" : "[FAIL]")
+                << "[E2E STEP 4] Unmaximized Nautilus closed via SSD [X] (lo_alive="
+                << lo_alive << ", focus_returned=" << focus_returned
+                << ", active=" << app->wm->GetActiveWindow() << ")\n";
+      save_shot("wave3_step4_nautilus_closed.png");
+    }
+    else if (app->e2e_stage == 5 && app->e2e_elapsed_ms >= 450 && app->pending_save_path.empty())
+    {
+      app->e2e_stage = 6;
+      app->e2e_elapsed_ms = 0;
+      std::cout << "[E2E STEP 5] Clicking Top Panel [X] at (12, 12) for maximized LibreOffice (active="
+                << app->wm->GetActiveWindow() << ")\n";
+      OnPointerMotion(app, 12, 12, 0, 0, 440);
+      OnPointerButton(app, 12, 12, BTN_LEFT, true, 450);
+      OnPointerButton(app, 12, 12, BTN_LEFT, false, 470);
+    }
+    else if (app->e2e_stage == 6 && app->e2e_elapsed_ms >= 1000 && app->pending_save_path.empty())
+    {
+      app->e2e_stage = 7;
+      bool lo_gone = !app->wm->IsWindowMapped(app->e2e_lo_wid);
+      std::cout << (lo_gone ? "[PASS]" : "[FAIL]")
+                << "[E2E STEP 5] Maximized LibreOffice closed via Top Panel [X]\n";
+      save_shot("wave3_step5_libreoffice_closed.png");
+    }
+  }
 }
 
 } // namespace
@@ -831,6 +974,7 @@ int main(int argc, char** argv)
   bool smoke_stress_qa = false;
   bool smoke_turkish_demo = false;
   bool smoke_turkish_dash = false;
+  bool smoke_e2e_5step = false;
   bool phase5_expect_resize = false;
   std::string ss_desktop, ss_dash, ss_dir, ss_file;
   for (int i = 1; i < argc; ++i)
@@ -859,6 +1003,8 @@ int main(int argc, char** argv)
       smoke_turkish_demo = true;
     else if (std::strcmp(argv[i], "--smoke-turkish-dash") == 0)
       smoke_turkish_dash = true;
+    else if (std::strcmp(argv[i], "--smoke-e2e-5step") == 0)
+      smoke_e2e_5step = true;
     else if (std::strcmp(argv[i], "--phase5-expect-resize") == 0)
       phase5_expect_resize = true;
     else if (std::strcmp(argv[i], "--screenshot-desktop") == 0 && i + 1 < argc)
@@ -881,6 +1027,7 @@ int main(int argc, char** argv)
   app.smoke_stress_qa = smoke_stress_qa;
   app.smoke_turkish_demo = smoke_turkish_demo;
   app.smoke_turkish_dash = smoke_turkish_dash;
+  app.smoke_e2e_5step = smoke_e2e_5step;
   app.phase5_expect_resize = phase5_expect_resize;
   app.screenshot_desktop_path = ss_desktop;
   app.screenshot_dash_path = ss_dash;

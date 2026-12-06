@@ -882,6 +882,7 @@ void OnActivate(GtkApplication* app, gpointer ud)
 
   sa->header = gtk_header_bar_new();
   gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(sa->header), TRUE);
+  gtk_header_bar_set_decoration_layout(GTK_HEADER_BAR(sa->header), "close,minimize,maximize:");
   gtk_header_bar_set_title(GTK_HEADER_BAR(sa->header), Tr("System Settings"));
   gtk_header_bar_set_subtitle(GTK_HEADER_BAR(sa->header), Tr("All Settings"));
 

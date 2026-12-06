@@ -119,7 +119,7 @@ struct uw_window {
   struct wlr_scene_tree* scene_tree;
   struct wlr_scene_tree* surface_tree;
   struct wlr_scene_buffer* titlebar_buf;
-  struct wlr_scene_rect* border_rects[3]; // left, right, bottom
+  struct wlr_scene_rect* border_rects[4]; // left, right, bottom, top (top used for CSD borders)
   struct wlr_foreign_toplevel_handle_v1* foreign_handle;
 
   bool mapped;
@@ -340,10 +340,12 @@ static void NewOutput(struct wl_listener* listener, void* data) {
   wlr_output_state_init(&state);
   wlr_output_state_set_enabled(&state, true);
   struct wlr_output_mode* mode = wlr_output_preferred_mode(wlr_out);
-  if (mode) {
+  if (mode && mode->refresh > 0) {
     wlr_output_state_set_mode(&state, mode);
+  } else if (mode) {
+    wlr_output_state_set_custom_mode(&state, mode->width, mode->height, 60000);
   } else {
-    wlr_output_state_set_custom_mode(&state, 1280, 800, 0);
+    wlr_output_state_set_custom_mode(&state, 1280, 800, 60000);
   }
   wlr_output_commit_state(wlr_out, &state);
   wlr_output_state_finish(&state);
@@ -644,6 +646,32 @@ static void SyncWindowDecorationLayout(uw_window_t* win);
 static void AttachForeignHandle(uw_window_t* win, char const* title, char const* app_id);
 static void DetachForeignHandle(uw_window_t* win);
 
+static bool ContainsCaseInsensitive(char const* hay, char const* needle) {
+  if (!hay || !needle || !*needle) return false;
+  size_t nlen = strlen(needle);
+  for (char const* p = hay; *p; ++p) {
+    size_t i = 0;
+    while (i < nlen && p[i]) {
+      char a = p[i];
+      char b = needle[i];
+      if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+      if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+      if (a != b) break;
+      ++i;
+    }
+    if (i == nlen) return true;
+  }
+  return false;
+}
+
+static bool IsSelfDecoratedAppId(char const* aid) {
+  if (!aid || !*aid) return false;
+  return ContainsCaseInsensitive(aid, "unity-wayland-settings") ||
+         ContainsCaseInsensitive(aid, "org.unity7wayland.settings") ||
+         ContainsCaseInsensitive(aid, "ubports") ||
+         ContainsCaseInsensitive(aid, "lomiri");
+}
+
 static bool HasActiveSsd(uw_window_t const* win) {
   return win && win->ssd_enabled && !win->maximized && !win->fullscreen && !win->in_scale_mode;
 }
@@ -651,6 +679,7 @@ static bool HasActiveSsd(uw_window_t const* win) {
 static void SyncWindowDecorationLayout(uw_window_t* win) {
   if (!win) return;
   bool active_ssd = HasActiveSsd(win);
+  bool show_csd_borders = (!active_ssd && !win->maximized && !win->fullscreen && !win->in_scale_mode && win->mapped);
   int32_t cw = win->content_w > 0 ? win->content_w : (win->geo.width > 0 ? win->geo.width : 640);
   int32_t ch = win->content_h > 0 ? win->content_h : (win->geo.height > 0 ? win->geo.height : 480);
 
@@ -678,6 +707,9 @@ static void SyncWindowDecorationLayout(uw_window_t* win) {
       wlr_scene_rect_set_size(win->border_rects[2], cw + 2 * UW_SSD_BORDER_PX, UW_SSD_BORDER_PX);
       wlr_scene_node_set_enabled(&win->border_rects[2]->node, win->mapped);
     }
+    if (win->border_rects[3]) {
+      wlr_scene_node_set_enabled(&win->border_rects[3]->node, false);
+    }
   } else {
     win->geo.width = cw;
     win->geo.height = ch;
@@ -685,9 +717,32 @@ static void SyncWindowDecorationLayout(uw_window_t* win) {
       wlr_scene_node_set_position(&win->surface_tree->node, 0, 0);
     if (win->titlebar_buf)
       wlr_scene_node_set_enabled(&win->titlebar_buf->node, false);
-    for (int i = 0; i < 3; ++i) {
-      if (win->border_rects[i])
-        wlr_scene_node_set_enabled(&win->border_rects[i]->node, false);
+    if (show_csd_borders) {
+      if (win->border_rects[0]) {
+        wlr_scene_node_set_position(&win->border_rects[0]->node, -UW_SSD_BORDER_PX, 0);
+        wlr_scene_rect_set_size(win->border_rects[0], UW_SSD_BORDER_PX, ch);
+        wlr_scene_node_set_enabled(&win->border_rects[0]->node, true);
+      }
+      if (win->border_rects[1]) {
+        wlr_scene_node_set_position(&win->border_rects[1]->node, cw, 0);
+        wlr_scene_rect_set_size(win->border_rects[1], UW_SSD_BORDER_PX, ch);
+        wlr_scene_node_set_enabled(&win->border_rects[1]->node, true);
+      }
+      if (win->border_rects[2]) {
+        wlr_scene_node_set_position(&win->border_rects[2]->node, -UW_SSD_BORDER_PX, ch);
+        wlr_scene_rect_set_size(win->border_rects[2], cw + 2 * UW_SSD_BORDER_PX, UW_SSD_BORDER_PX);
+        wlr_scene_node_set_enabled(&win->border_rects[2]->node, true);
+      }
+      if (win->border_rects[3]) {
+        wlr_scene_node_set_position(&win->border_rects[3]->node, -UW_SSD_BORDER_PX, -UW_SSD_BORDER_PX);
+        wlr_scene_rect_set_size(win->border_rects[3], cw + 2 * UW_SSD_BORDER_PX, UW_SSD_BORDER_PX);
+        wlr_scene_node_set_enabled(&win->border_rects[3]->node, true);
+      }
+    } else {
+      for (int i = 0; i < 4; ++i) {
+        if (win->border_rects[i])
+          wlr_scene_node_set_enabled(&win->border_rects[i]->node, false);
+      }
     }
   }
 }
@@ -700,7 +755,7 @@ static void InitWindowSceneChrome(uw_window_t* win, struct uw_compositor* comp) 
   if (win->titlebar_buf)
     wlr_scene_node_set_enabled(&win->titlebar_buf->node, false);
   float border_col[4] = {0.20f, 0.19f, 0.17f, 1.0f};
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < 4; ++i) {
     win->border_rects[i] = wlr_scene_rect_create(win->scene_tree, 1, 1, border_col);
     if (win->border_rects[i])
       wlr_scene_node_set_enabled(&win->border_rects[i]->node, false);
@@ -743,6 +798,8 @@ static void XdgToplevelMap(struct wl_listener* listener, void* data) {
   (void)data;
   uw_window_t* win = wl_container_of(listener, win, map);
   win->mapped = true;
+  if (!win->xdg_decoration && win->xdg_toplevel)
+    win->ssd_enabled = !IsSelfDecoratedAppId(win->xdg_toplevel->app_id);
   if (win->content_w <= 0) win->content_w = 640;
   if (win->content_h <= 0) win->content_h = 480;
   SyncWindowDecorationLayout(win);
@@ -753,6 +810,9 @@ static void XdgToplevelMap(struct wl_listener* listener, void* data) {
     win->comp->cbs.on_window_mapped(win->comp->cbs.user_data, win);
   }
   uw_window_activate(win, true);
+  if (win->comp->cbs.on_window_metadata_changed) {
+    win->comp->cbs.on_window_metadata_changed(win->comp->cbs.user_data, win);
+  }
 }
 
 static void XdgToplevelUnmap(struct wl_listener* listener, void* data) {
@@ -784,7 +844,10 @@ static void XdgToplevelCommit(struct wl_listener* listener, void* data) {
     if (win->xdg_decoration) {
       ApplyXdgDecorationMode(win->xdg_decoration);
     }
-    if ((win->xdg_toplevel) && (win->xdg_toplevel)->base && (win->xdg_toplevel)->base->initialized) wlr_xdg_toplevel_set_size((win->xdg_toplevel), 0, 0);
+    wlr_xdg_toplevel_set_size(win->xdg_toplevel, 0, 0);
+    if (win->maximized) {
+      wlr_xdg_toplevel_set_maximized(win->xdg_toplevel, true);
+    }
   } else {
     struct wlr_box geo = xdg_surf->geometry;
     int32_t nw = 0, nh = 0;
@@ -885,6 +948,10 @@ static void XdgToplevelSetTitle(struct wl_listener* listener, void* data) {
 static void XdgToplevelSetAppId(struct wl_listener* listener, void* data) {
   (void)data;
   uw_window_t* win = wl_container_of(listener, win, set_app_id);
+  if (!win->xdg_decoration && win->xdg_toplevel) {
+    win->ssd_enabled = !IsSelfDecoratedAppId(win->xdg_toplevel->app_id);
+    SyncWindowDecorationLayout(win);
+  }
   if (win->foreign_handle && win->xdg_toplevel->app_id)
     wlr_foreign_toplevel_handle_v1_set_app_id(win->foreign_handle, win->xdg_toplevel->app_id);
   if (win->mapped && win->comp->cbs.on_window_metadata_changed)
@@ -899,7 +966,7 @@ static void NewXdgToplevel(struct wl_listener* listener, void* data) {
   win->comp = comp;
   win->id = comp->next_window_id++;
   win->xdg_toplevel = tl;
-  win->ssd_enabled = false; // Default CSD unless client negotiates SERVER_SIDE via zxdg-decoration-manager-v1
+  win->ssd_enabled = !IsSelfDecoratedAppId(tl->app_id); // Unity SSD titlebar+borders by default unless self-decorated
   tl->base->data = win;
 
   struct wl_client* client = wl_resource_get_client(tl->resource);
@@ -1011,7 +1078,7 @@ static void NewXdgPopup(struct wl_listener* listener, void* data) {
 static void ApplyXdgDecorationMode(struct uw_xdg_decoration* wd) {
   if (!wd || !wd->deco) return;
   const char* aid = (wd->deco->toplevel && wd->deco->toplevel->app_id) ? wd->deco->toplevel->app_id : "";
-  bool self_titled = (strstr(aid, "ubports") != NULL || strstr(aid, "lomiri") != NULL);
+  bool self_titled = IsSelfDecoratedAppId(aid);
   bool client_wants_csd = (wd->deco->requested_mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
   bool want_ssd = (!self_titled && !client_wants_csd);
   enum wlr_xdg_toplevel_decoration_v1_mode chosen = want_ssd
@@ -1985,7 +2052,7 @@ void uw_window_get_ssd_extents(uw_window_t* win, int32_t* titlebar_h, int32_t* b
 void uw_window_set_border_color(uw_window_t* win, float r, float g, float b, float a) {
   if (!win) return;
   float rgba[4] = {r * a, g * a, b * a, a};
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < 4; ++i) {
     if (win->border_rects[i])
       wlr_scene_rect_set_color(win->border_rects[i], rgba);
   }

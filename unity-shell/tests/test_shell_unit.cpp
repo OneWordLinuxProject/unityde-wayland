@@ -452,6 +452,44 @@ void TestWave2DashDedupAndPanelHoverSwitch()
   std::cout << "[PASS] TestWave2DashDedupAndPanelHoverSwitch\n";
 }
 
+void TestWave3PanelCloseNotSwallowedAndBamfMatch()
+{
+  // 1) Top panel [X] click at (12, 12) must reach PanelView and NOT be swallowed by LauncherView
+  unity::WaylandWindowManager wm(nullptr);
+  unity::GridManager grid(wm, nullptr);
+  unity::ExpoSpreadController expo(wm, nullptr);
+  unity::ui::EdgeBarrierController barriers;
+  unity::shell::UnityShellController ctrl(wm, grid, expo, barriers, nullptr);
+  ctrl.OnOutputUpdated(nux::Geometry(0, 0, 1280, 800));
+
+  // Verify LauncherView itself rejects clicks inside the top 24px panel strip
+  assert(!ctrl.Launcher().HandlePointerButton(12.0, 12.0, 272 /* BTN_LEFT */, true));
+  assert(!ctrl.Launcher().HandlePointerButton(12.0, 12.0, 272 /* BTN_LEFT */, false));
+  // And accepts clicks below panel inside launcher (e.g. BFB at 33, 57)
+  assert(ctrl.Launcher().HandlePointerButton(33.0, 57.0, 272 /* BTN_LEFT */, true));
+  assert(ctrl.Dash().IsVisible());
+  ctrl.Dash().Hide();
+
+  // 2) BamfClient BuildMergedApps discards stale fake XIDs when WM has no matching windows
+  namespace fs = std::filesystem;
+  fs::path tmp = fs::temp_directory_path() / "unity7_wave3_bamf";
+  fs::remove_all(tmp);
+  fs::create_directories(tmp);
+  fs::path lo_df = tmp / "libreoffice-writer.desktop";
+  {
+    std::ofstream s(lo_df);
+    s << "[Desktop Entry]\nType=Application\nName=LibreOffice Writer\nExec=libreoffice --writer %U\n"
+         "StartupWMClass=libreoffice-writer\nIcon=libreoffice-writer\n";
+  }
+  ctrl.Bamf().SetFavorites({lo_df.string()});
+  auto apps = ctrl.Bamf().GetLauncherApps();
+  assert(apps.size() == 1);
+  assert(!apps[0].running && apps[0].xids.empty());
+  fs::remove_all(tmp);
+
+  std::cout << "[PASS] TestWave3PanelCloseNotSwallowedAndBamfMatch\n";
+}
+
 } // namespace
 
 int main()
@@ -465,6 +503,7 @@ int main()
   TestTurkishLocalizationAndSettingsMatch();
   TestWave1Utf8InputDashSearchPanelToggleAndModifiers();
   TestWave2DashDedupAndPanelHoverSwitch();
+  TestWave3PanelCloseNotSwallowedAndBamfMatch();
   std::cout << "ALL UNITY SHELL UNIT TESTS PASSED!\n";
   return 0;
 }

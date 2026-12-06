@@ -941,16 +941,16 @@ void PanelView::Render()
 
   std::uint32_t wid = static_cast<std::uint32_t>(active);
   bool has_live_appmenu = (appmenu_ && wid != 0 && appmenu_->HasMenuForWindow(wid));
-  bool show_menus = (overlay_title_.empty() && active != 0 &&
-                     (menu_alpha_ > 0.05f || always_show_menus_ || popup_kind_ == PopupKind::APPMENU || has_live_appmenu));
+  bool show_menus = (overlay_title_.empty() && active != 0 && has_live_appmenu &&
+                     (menu_alpha_ > 0.05f || always_show_menus_ || popup_kind_ == PopupKind::APPMENU));
 
-  if (show_menus && (menu_alpha_ > 0.05f || always_show_menus_ || popup_kind_ == PopupKind::APPMENU))
+  if (show_menus)
   {
     float effective_alpha = (always_show_menus_ || popup_kind_ == PopupKind::APPMENU) ? 1.0f : menu_alpha_;
     int mx = left_x;
-    if (has_live_appmenu)
+    auto const* root = appmenu_->GetMenuTree(wid);
+    if (root)
     {
-      auto const* root = appmenu_->GetMenuTree(wid);
       for (auto const& item : root->children)
       {
         if (!item.visible || item.label.empty())
@@ -962,18 +962,6 @@ void PanelView::Render()
         mx += mw;
         if (mx > w - 320)
           break;
-      }
-    }
-    else
-    {
-      static char const* const kFallbackMenu[] = {"File", "Edit", "View", "Help"};
-      for (char const* item : kFallbackMenu)
-      {
-        char const* loc = i18n::Tr(item);
-        int mw = std::max(46, static_cast<int>(g_utf8_strlen(loc, -1)) * 8 + 14);
-        draw::DrawText(cr, loc, mx + 6, 3, mw, kPanelHeight - 4,
-                       "Ubuntu 10", nux::Color(1.0f, 1.0f, 1.0f, 0.92f * effective_alpha));
-        mx += mw;
       }
     }
   }

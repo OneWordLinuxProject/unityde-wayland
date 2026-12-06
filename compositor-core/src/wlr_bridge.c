@@ -52,6 +52,7 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
@@ -212,6 +213,8 @@ struct uw_compositor {
   struct wlr_seat* seat;
   struct wlr_cursor* cursor;
   struct wlr_xcursor_manager* cursor_mgr;
+  struct wlr_cursor_shape_manager_v1* cursor_shape_mgr;
+  struct wl_listener cursor_shape_request;
   uint32_t current_mods;
   bool override_cursor;
 
@@ -602,6 +605,15 @@ static void SeatRequestSetCursor(struct wl_listener* listener, void* data) {
   }
 }
 
+static void CursorShapeRequest(struct wl_listener* listener, void* data) {
+  struct uw_compositor* comp = wl_container_of(listener, comp, cursor_shape_request);
+  struct wlr_cursor_shape_manager_v1_request_set_shape_event* ev = data;
+  if (comp->seat->pointer_state.focused_client == ev->seat_client && !comp->override_cursor) {
+    char const* name = wlr_cursor_shape_v1_name(ev->shape);
+    wlr_cursor_set_xcursor(comp->cursor, comp->cursor_mgr, name ? name : "default");
+  }
+}
+
 // ---------- XDG Toplevel + Foreign Toplevel ----------
 
 static void SyncForeignState(uw_window_t* win) {
@@ -676,73 +688,70 @@ static bool HasActiveSsd(uw_window_t const* win) {
   return win && win->ssd_enabled && !win->maximized && !win->fullscreen && !win->in_scale_mode;
 }
 
+static bool HasClientOutlineAppId(char const* aid) {
+  if (!aid || !*aid) return false;
+  return ContainsCaseInsensitive(aid, "org.gnome.") ||
+         ContainsCaseInsensitive(aid, "nautilus");
+}
+
 static void SyncWindowDecorationLayout(uw_window_t* win) {
   if (!win) return;
   bool active_ssd = HasActiveSsd(win);
-  bool show_csd_borders = (!active_ssd && !win->maximized && !win->fullscreen && !win->in_scale_mode && win->mapped);
+  char const* aid = (win->xdg_toplevel && win->xdg_toplevel->app_id) ? win->xdg_toplevel->app_id : "";
+  bool client_has_outline = HasClientOutlineAppId(aid);
   int32_t cw = win->content_w > 0 ? win->content_w : (win->geo.width > 0 ? win->geo.width : 640);
   int32_t ch = win->content_h > 0 ? win->content_h : (win->geo.height > 0 ? win->geo.height : 480);
+  int32_t gx = 0, gy = 0;
+  if (win->xdg_toplevel && win->xdg_toplevel->base) {
+    gx = win->xdg_toplevel->base->geometry.x;
+    gy = win->xdg_toplevel->base->geometry.y;
+  }
 
   if (active_ssd) {
-    win->geo.width = cw + 2 * UW_SSD_BORDER_PX;
-    win->geo.height = ch + UW_SSD_TITLEBAR_H + UW_SSD_BORDER_PX;
+    int32_t bpx = client_has_outline ? 0 : UW_SSD_BORDER_PX;
+    win->geo.width = cw + 2 * bpx;
+    win->geo.height = ch + UW_SSD_TITLEBAR_H + bpx;
     if (win->surface_tree)
-      wlr_scene_node_set_position(&win->surface_tree->node, UW_SSD_BORDER_PX, UW_SSD_TITLEBAR_H);
+      wlr_scene_node_set_position(&win->surface_tree->node, bpx - gx, UW_SSD_TITLEBAR_H - gy);
     if (win->titlebar_buf) {
       wlr_scene_node_set_position(&win->titlebar_buf->node, 0, 0);
       wlr_scene_node_set_enabled(&win->titlebar_buf->node, win->mapped);
     }
-    if (win->border_rects[0]) {
-      wlr_scene_node_set_position(&win->border_rects[0]->node, 0, UW_SSD_TITLEBAR_H);
-      wlr_scene_rect_set_size(win->border_rects[0], UW_SSD_BORDER_PX, ch);
-      wlr_scene_node_set_enabled(&win->border_rects[0]->node, win->mapped);
-    }
-    if (win->border_rects[1]) {
-      wlr_scene_node_set_position(&win->border_rects[1]->node, UW_SSD_BORDER_PX + cw, UW_SSD_TITLEBAR_H);
-      wlr_scene_rect_set_size(win->border_rects[1], UW_SSD_BORDER_PX, ch);
-      wlr_scene_node_set_enabled(&win->border_rects[1]->node, win->mapped);
-    }
-    if (win->border_rects[2]) {
-      wlr_scene_node_set_position(&win->border_rects[2]->node, 0, UW_SSD_TITLEBAR_H + ch);
-      wlr_scene_rect_set_size(win->border_rects[2], cw + 2 * UW_SSD_BORDER_PX, UW_SSD_BORDER_PX);
-      wlr_scene_node_set_enabled(&win->border_rects[2]->node, win->mapped);
-    }
-    if (win->border_rects[3]) {
-      wlr_scene_node_set_enabled(&win->border_rects[3]->node, false);
-    }
-  } else {
-    win->geo.width = cw;
-    win->geo.height = ch;
-    if (win->surface_tree)
-      wlr_scene_node_set_position(&win->surface_tree->node, 0, 0);
-    if (win->titlebar_buf)
-      wlr_scene_node_set_enabled(&win->titlebar_buf->node, false);
-    if (show_csd_borders) {
+    if (!client_has_outline) {
       if (win->border_rects[0]) {
-        wlr_scene_node_set_position(&win->border_rects[0]->node, -UW_SSD_BORDER_PX, 0);
+        wlr_scene_node_set_position(&win->border_rects[0]->node, 0, UW_SSD_TITLEBAR_H);
         wlr_scene_rect_set_size(win->border_rects[0], UW_SSD_BORDER_PX, ch);
-        wlr_scene_node_set_enabled(&win->border_rects[0]->node, true);
+        wlr_scene_node_set_enabled(&win->border_rects[0]->node, win->mapped);
       }
       if (win->border_rects[1]) {
-        wlr_scene_node_set_position(&win->border_rects[1]->node, cw, 0);
+        wlr_scene_node_set_position(&win->border_rects[1]->node, UW_SSD_BORDER_PX + cw, UW_SSD_TITLEBAR_H);
         wlr_scene_rect_set_size(win->border_rects[1], UW_SSD_BORDER_PX, ch);
-        wlr_scene_node_set_enabled(&win->border_rects[1]->node, true);
+        wlr_scene_node_set_enabled(&win->border_rects[1]->node, win->mapped);
       }
       if (win->border_rects[2]) {
-        wlr_scene_node_set_position(&win->border_rects[2]->node, -UW_SSD_BORDER_PX, ch);
+        wlr_scene_node_set_position(&win->border_rects[2]->node, 0, UW_SSD_TITLEBAR_H + ch);
         wlr_scene_rect_set_size(win->border_rects[2], cw + 2 * UW_SSD_BORDER_PX, UW_SSD_BORDER_PX);
-        wlr_scene_node_set_enabled(&win->border_rects[2]->node, true);
+        wlr_scene_node_set_enabled(&win->border_rects[2]->node, win->mapped);
       }
       if (win->border_rects[3]) {
-        wlr_scene_node_set_position(&win->border_rects[3]->node, -UW_SSD_BORDER_PX, -UW_SSD_BORDER_PX);
-        wlr_scene_rect_set_size(win->border_rects[3], cw + 2 * UW_SSD_BORDER_PX, UW_SSD_BORDER_PX);
-        wlr_scene_node_set_enabled(&win->border_rects[3]->node, true);
+        wlr_scene_node_set_enabled(&win->border_rects[3]->node, false);
       }
     } else {
       for (int i = 0; i < 4; ++i) {
         if (win->border_rects[i])
           wlr_scene_node_set_enabled(&win->border_rects[i]->node, false);
       }
+    }
+  } else {
+    win->geo.width = cw;
+    win->geo.height = ch;
+    if (win->surface_tree)
+      wlr_scene_node_set_position(&win->surface_tree->node, -gx, -gy);
+    if (win->titlebar_buf)
+      wlr_scene_node_set_enabled(&win->titlebar_buf->node, false);
+    for (int i = 0; i < 4; ++i) {
+      if (win->border_rects[i])
+        wlr_scene_node_set_enabled(&win->border_rects[i]->node, false);
     }
   }
 }
@@ -1642,7 +1651,21 @@ uw_compositor_t* uw_compositor_create(uw_callbacks_t const* cbs) {
 
   comp->cursor = wlr_cursor_create();
   wlr_cursor_attach_output_layout(comp->cursor, comp->output_layout);
-  comp->cursor_mgr = wlr_xcursor_manager_create(NULL, 24);
+  char const* xc_theme = getenv("XCURSOR_THEME");
+  if (xc_theme && !*xc_theme) xc_theme = NULL;
+  uint32_t xc_size = 24;
+  char const* xc_sz = getenv("XCURSOR_SIZE");
+  if (xc_sz) {
+    int parsed = atoi(xc_sz);
+    if (parsed >= 16 && parsed <= 48) xc_size = (uint32_t)parsed;
+  }
+  comp->cursor_mgr = wlr_xcursor_manager_create(xc_theme, xc_size);
+  comp->cursor_shape_mgr = wlr_cursor_shape_manager_v1_create(comp->wl_display, 1);
+  wl_list_init(&comp->cursor_shape_request.link);
+  if (comp->cursor_shape_mgr) {
+    comp->cursor_shape_request.notify = CursorShapeRequest;
+    wl_signal_add(&comp->cursor_shape_mgr->events.request_set_shape, &comp->cursor_shape_request);
+  }
 
   comp->new_output.notify = NewOutput;
   wl_signal_add(&comp->backend->events.new_output, &comp->new_output);
@@ -1754,6 +1777,7 @@ void uw_compositor_destroy(uw_compositor_t* comp) {
   SAFE_WL_LIST_REMOVE(&comp->cursor_axis.link);
   SAFE_WL_LIST_REMOVE(&comp->cursor_frame.link);
   SAFE_WL_LIST_REMOVE(&comp->request_set_cursor.link);
+  SAFE_WL_LIST_REMOVE(&comp->cursor_shape_request.link);
 
   if (comp->cursor_mgr) wlr_xcursor_manager_destroy(comp->cursor_mgr);
   if (comp->cursor) wlr_cursor_destroy(comp->cursor);

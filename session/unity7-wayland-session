@@ -19,6 +19,8 @@ export GTK_MODULES="${GTK_MODULES:-appmenu-gtk-module}"
 export GDK_BACKEND="wayland,x11"
 export QT_QPA_PLATFORM="wayland;xcb"
 export MOZ_ENABLE_WAYLAND=1
+export XCURSOR_SIZE="${XCURSOR_SIZE:-24}"
+export XCURSOR_THEME="${XCURSOR_THEME:-Yaru}"
 unset GTK_CSD || true
 if [[ -n "${LD_PRELOAD:-}" ]]; then
   _clean_preload=""
@@ -49,10 +51,10 @@ mkdir -p "${SESSION_LOG_DIR}"
 
 STARTUP_SCRIPT="
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-  dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP GTK_MODULES >/dev/null 2>&1 || true
+  dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP GTK_MODULES XCURSOR_SIZE XCURSOR_THEME >/dev/null 2>&1 || true
 fi
 if command -v systemctl >/dev/null 2>&1; then
-  systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP GTK_MODULES >/dev/null 2>&1 || true
+  systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP GTK_MODULES XCURSOR_SIZE XCURSOR_THEME >/dev/null 2>&1 || true
 fi
 '${PREFIX}/bin/bamfdaemon-wayland' >'${SESSION_LOG_DIR}/bamfdaemon.log' 2>&1 &
 BAMF_PID=\$!

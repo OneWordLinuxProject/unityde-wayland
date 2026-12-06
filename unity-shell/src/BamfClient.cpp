@@ -626,7 +626,11 @@ std::vector<BamfAppInfo> BamfClient::BuildMergedApps(std::vector<BamfAppInfo> co
     out.push_back(std::move(slot));
   }
 
-  // 2) Non-favorite running apps grouped by canonical desktop/app_id follow below pinned favorites
+  // 2) Non-favorite running apps grouped by canonical desktop/app_id follow below pinned favorites.
+  // Sort by stable window creation ID (wid ascending) so focusing/raising a window
+  // never shuffles icon positions in the Dock.
+  std::stable_sort(live_wins.begin(), live_wins.end(),
+                   [](LiveWmWin const& a, LiveWmWin const& b) { return a.wid < b.wid; });
   for (auto& lw : live_wins)
   {
     if (lw.consumed)

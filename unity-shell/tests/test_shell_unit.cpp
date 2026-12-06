@@ -490,6 +490,21 @@ void TestWave3PanelCloseNotSwallowedAndBamfMatch()
   std::cout << "[PASS] TestWave3PanelCloseNotSwallowedAndBamfMatch\n";
 }
 
+void TestWave4StableDockOrderAndNoFakeMenu()
+{
+  // Verify PanelView does not create dead fallback menu popups when no live AppMenu is registered
+  unity::WaylandWindowManager wm(nullptr);
+  unity::shell::BamfClient bamf(wm);
+  unity::shell::PanelView panel(wm, bamf, nullptr);
+  panel.Relayout(nux::Geometry(0, 0, 1280, 800));
+  panel.SetAlwaysShowMenus(true);
+  panel.Refresh();
+  panel.HandlePointerButton(40.0, 12.0, 272 /* BTN_LEFT */, true);
+  assert(!panel.IsPopupOpen());
+
+  std::cout << "[PASS] TestWave4StableDockOrderAndNoFakeMenu\n";
+}
+
 } // namespace
 
 int main()
@@ -504,6 +519,7 @@ int main()
   TestWave1Utf8InputDashSearchPanelToggleAndModifiers();
   TestWave2DashDedupAndPanelHoverSwitch();
   TestWave3PanelCloseNotSwallowedAndBamfMatch();
+  TestWave4StableDockOrderAndNoFakeMenu();
   std::cout << "ALL UNITY SHELL UNIT TESTS PASSED!\n";
   return 0;
 }

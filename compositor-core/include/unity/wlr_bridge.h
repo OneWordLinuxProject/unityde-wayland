@@ -63,6 +63,8 @@ typedef struct uw_callbacks {
   void (*on_pointer_motion)(void* user_data, double lx, double ly, double dx, double dy, uint32_t time_ms);
   // Returns true if compositor shell consumed the button event.
   bool (*on_pointer_button)(void* user_data, double lx, double ly, uint32_t button, bool pressed, uint32_t time_ms);
+  // Returns true if compositor shell consumed the pointer axis (scroll) event.
+  bool (*on_pointer_axis)(void* user_data, double lx, double ly, uint32_t orientation, double delta, int32_t delta_discrete, uint32_t time_ms);
   // Returns true if compositor consumed the key event (shortcut/overlay/locked).
   bool (*on_key_event)(void* user_data, uint32_t xkb_keysym, uint32_t modifiers, bool pressed, uint32_t time_ms);
   void (*on_lock_changed)(void* user_data, bool locked);

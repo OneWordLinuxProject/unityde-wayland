@@ -27,6 +27,31 @@ PanelView::PanelView(WaylandWindowManager& wm, BamfClient& bamf, uw_compositor_t
   wm_.window_maximized.connect([this](Window) { Render(); });
   wm_.window_restored.connect([this](Window) { Render(); });
   bamf_.changed.connect([this]() { Render(); });
+
+  clock_timer_id_ = g_timeout_add_seconds(
+    15,
+    +[](gpointer ud) -> gboolean {
+      auto* self = static_cast<PanelView*>(ud);
+      if (self->locked_)
+        return G_SOURCE_CONTINUE;
+      std::time_t now_t = std::time(nullptr);
+      std::tm tm_cur{};
+      localtime_r(&now_t, &tm_cur);
+      std::string cur = i18n::FormatTopBarDateTime(tm_cur);
+      if (cur != self->last_clock_label_)
+        self->Render();
+      return G_SOURCE_CONTINUE;
+    },
+    this);
+}
+
+PanelView::~PanelView()
+{
+  if (clock_timer_id_ != 0)
+  {
+    g_source_remove(clock_timer_id_);
+    clock_timer_id_ = 0;
+  }
 }
 
 void PanelView::AttachServices(settings::AppMenuRegistrar* appmenu,
@@ -99,6 +124,7 @@ void PanelView::ClosePopup()
   if (popup_kind_ == PopupKind::NONE)
     return;
   popup_kind_ = PopupKind::NONE;
+  popup_appmenu_id_ = 0;
   popup_indicator_id_.clear();
   popup_rows_.clear();
   wifi_row_rects_.clear();
@@ -145,6 +171,7 @@ void PanelView::OpenAppMenuPopup(MenuHitBox const& top_item, std::uint32_t wid)
 
   popup_kind_ = PopupKind::APPMENU;
   popup_wid_ = wid;
+  popup_appmenu_id_ = top_item.item_id;
   popup_hovered_ = -1;
   popup_rows_.clear();
 
@@ -633,6 +660,9 @@ bool PanelView::HandlePointerButton(double lx, double ly, std::uint32_t button, 
 
   nux::Point pt(static_cast<int>(lx), static_cast<int>(ly));
 
+  PopupKind prev_kind = PopupKind::NONE;
+  std::string prev_ind_id;
+  std::int32_t prev_appmenu_id = 0;
   if (popup_kind_ != PopupKind::NONE)
   {
     if (popup_geo_.IsInside(pt))
@@ -730,6 +760,9 @@ bool PanelView::HandlePointerButton(double lx, double ly, std::uint32_t button, 
       }
       return true;
     }
+    prev_kind = popup_kind_;
+    prev_ind_id = popup_indicator_id_;
+    prev_appmenu_id = popup_appmenu_id_;
     ClosePopup();
   }
 
@@ -749,6 +782,8 @@ bool PanelView::HandlePointerButton(double lx, double ly, std::uint32_t button, 
   {
     if (mb.rect.IsInside(pt))
     {
+      if (prev_kind == PopupKind::APPMENU && prev_appmenu_id == mb.item_id)
+        return true;
       OpenAppMenuPopup(mb, static_cast<std::uint32_t>(active));
       return true;
     }
@@ -758,7 +793,58 @@ bool PanelView::HandlePointerButton(double lx, double ly, std::uint32_t button, 
   {
     if (ind.hit_rect.IsInside(pt))
     {
+      if (prev_kind == PopupKind::INDICATOR && prev_ind_id == ind.id)
+        return true;
       OpenIndicatorPopup(ind);
+      return true;
+    }
+  }
+
+  return true;
+}
+
+bool PanelView::HandlePointerAxis(double lx, double ly, std::uint32_t orientation,
+                                  double delta, std::int32_t delta_discrete)
+{
+  if (locked_)
+    return false;
+
+  nux::Point pt(static_cast<int>(lx), static_cast<int>(ly));
+  bool on_panel = (ly >= 0.0 && ly < kPanelHeight && lx >= 0.0 && lx < screen_geo_.width);
+  bool on_popup = (popup_kind_ != PopupKind::NONE && popup_geo_.IsInside(pt));
+  if (!on_panel && !on_popup)
+    return false;
+
+  // Vertical scroll (orientation == 0) over sound indicator or sound popup adjusts volume
+  if (orientation == 0 && indicators_)
+  {
+    bool over_sound = (popup_kind_ == PopupKind::INDICATOR && popup_indicator_id_ == "sound" && on_popup);
+    if (!over_sound && on_panel)
+    {
+      for (auto const& ind : indicator_boxes_)
+      {
+        if (ind.id == "sound" && ind.hit_rect.IsInside(pt))
+        {
+          over_sound = true;
+          break;
+        }
+      }
+    }
+    if (over_sound)
+    {
+      int step = 0;
+      if (delta_discrete != 0)
+        step = -delta_discrete * 5;
+      else if (delta != 0.0)
+        step = (delta < 0.0) ? 5 : -5;
+      if (step != 0)
+      {
+        int cur = indicators_->Audio().volume_percent;
+        indicators_->SetVolumePercent(std::clamp(cur + step, 0, 100));
+        if (popup_kind_ == PopupKind::INDICATOR && popup_indicator_id_ == "sound")
+          RenderPopup();
+        Render();
+      }
       return true;
     }
   }
@@ -889,6 +975,7 @@ void PanelView::Render()
       std::tm tm_cur{};
       localtime_r(&now_t, &tm_cur);
       ent.label = i18n::FormatTopBarDateTime(tm_cur);
+      last_clock_label_ = ent.label;
     }
     if (!ent.label.empty())
     {

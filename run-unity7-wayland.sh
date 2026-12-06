@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-export GSETTINGS_SCHEMA_DIR="${ROOT_DIR}/settings-indicators/schemas"
+export UNITY_GSETTINGS_SCHEMA_DIR="${ROOT_DIR}/settings-indicators/schemas"
 export UNITY_SHELL_ASSETS_DIR="${ROOT_DIR}/unity-shell/assets"
 export BAMF_EXTRA_APPLICATIONS_DIR="${ROOT_DIR}/settings-indicators/data"
 export UNITY_LOCALE_DIR="${ROOT_DIR}/settings-indicators/build/locale"

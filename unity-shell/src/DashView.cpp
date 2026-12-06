@@ -1,4 +1,5 @@
 #include "unity/shell/DashView.h"
+#include "unity/shell/Utf8Input.h"
 #include "unity/settings/I18n.h"
 
 #include <algorithm>
@@ -17,11 +18,9 @@ namespace shell
 namespace
 {
 
-std::string ToLower(std::string s)
+std::string ToLower(std::string const& s)
 {
-  for (char& c : s)
-    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return s;
+  return Utf8CaseFold(s);
 }
 
 std::string CleanExecCommand(std::string const& exec_line)
@@ -234,12 +233,17 @@ void DashView::IndexCatalog()
           gchar* icon = g_key_file_get_string(kf, "Desktop Entry", "Icon", nullptr);
           gchar* exec = g_key_file_get_string(kf, "Desktop Entry", "Exec", nullptr);
           gchar* cats = g_key_file_get_string(kf, "Desktop Entry", "Categories", nullptr);
+          gchar* kw = g_key_file_get_locale_string(kf, "Desktop Entry", "Keywords", lang_key, nullptr);
+          if (!kw)
+            kw = g_key_file_get_string(kf, "Desktop Entry", "Keywords", nullptr);
           if (name && exec)
           {
             DashResultItem item;
             item.kind = DashResultItem::APPLICATION;
             item.title = name;
             item.subtitle = comment ? comment : i18n::Tr("Application");
+            if (kw && *kw)
+              item.subtitle += std::string(" (") + kw + ")";
             if (cats && *cats)
               item.subtitle += std::string(" [") + cats + "]";
             item.icon = icon ? icon : "application-x-executable";
@@ -252,6 +256,7 @@ void DashView::IndexCatalog()
           g_free(icon);
           g_free(exec);
           g_free(cats);
+          g_free(kw);
         }
       }
       g_key_file_free(kf);
@@ -483,7 +488,7 @@ bool DashView::HandleKey(std::uint32_t keysym, std::uint32_t /*modifiers*/, bool
   {
     if (!query_.empty())
     {
-      query_.pop_back();
+      PopBackUtf8(query_);
       SetSearchQuery(query_);
     }
     return true;
@@ -520,9 +525,9 @@ bool DashView::HandleKey(std::uint32_t keysym, std::uint32_t /*modifiers*/, bool
     return true;
   }
 
-  if (keysym >= 0x20 && keysym <= 0x7e)
+  if (std::string utf8 = KeysymToUtf8(keysym); !utf8.empty())
   {
-    query_.push_back(static_cast<char>(keysym));
+    query_ += utf8;
     SetSearchQuery(query_);
     return true;
   }

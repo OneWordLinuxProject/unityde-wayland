@@ -22,9 +22,9 @@ libinput_dep   = dependency('libinput')
 cc = meson.get_compiler('cpp')
 pam_dep = cc.find_library('pam')
 
-nux_lib = cc.find_library('nux-wayland', dirs: ['/home/akay/.gemini/antigravity/scratch/unity-7.4.5-wayland/nux-wayland/build'])
-core_lib = cc.find_library('unity_compositor_core', dirs: ['/home/akay/.gemini/antigravity/scratch/unity-7.4.5-wayland/compositor-core/build'])
-settings_lib = cc.find_library('unity_settings_indicators', dirs: ['/home/akay/.gemini/antigravity/scratch/unity-7.4.5-wayland/settings-indicators/build'])
+nux_lib = cc.find_library('nux-wayland', dirs: [meson.current_source_dir() / '../nux-wayland/build'])
+core_lib = cc.find_library('unity_compositor_core', dirs: [meson.current_source_dir() / '../compositor-core/build'])
+settings_lib = cc.find_library('unity_settings_indicators', dirs: [meson.current_source_dir() / '../settings-indicators/build'])
 
 inc = include_directories(
   'include',

@@ -139,8 +139,11 @@ bool GSettingsSync::Start(std::string const& schema_dir_override)
   std::vector<std::string> candidate_dirs;
   if (!schema_dir_override.empty())
     candidate_dirs.push_back(schema_dir_override);
+  if (char const* uenv_dir = std::getenv("UNITY_GSETTINGS_SCHEMA_DIR"); uenv_dir && *uenv_dir)
+    candidate_dirs.emplace_back(uenv_dir);
   if (char const* env_dir = std::getenv("GSETTINGS_SCHEMA_DIR"); env_dir && *env_dir)
     candidate_dirs.emplace_back(env_dir);
+  candidate_dirs.emplace_back("/usr/local/share/unity7-wayland/schemas");
 #ifdef UNITY_GSETTINGS_SCHEMA_DIR
   candidate_dirs.emplace_back(UNITY_GSETTINGS_SCHEMA_DIR);
 #endif

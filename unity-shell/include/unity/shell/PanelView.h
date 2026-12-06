@@ -22,7 +22,7 @@ class PanelView
 {
 public:
   PanelView(WaylandWindowManager& wm, BamfClient& bamf, uw_compositor_t* comp);
-  ~PanelView() = default;
+  ~PanelView();
 
   void AttachServices(settings::AppMenuRegistrar* appmenu, settings::IndicatorClient* indicators);
 
@@ -41,6 +41,7 @@ public:
   nux::Geometry PopupGeometry() const { return popup_geo_; }
   bool HandlePointerMotion(double lx, double ly);
   bool HandlePointerButton(double lx, double ly, std::uint32_t button, bool pressed);
+  bool HandlePointerAxis(double lx, double ly, std::uint32_t orientation, double delta, std::int32_t delta_discrete);
 
   static int constexpr kPanelHeight = 24;   // PanelStyle.cpp BASE_PANEL_HEIGHT = 24
   static int constexpr kButtonSize = 16;    // PanelStyle.cpp BUTTONS_SIZE = 16
@@ -107,10 +108,13 @@ private:
   // Active dropdown popup state (Global Menu or System Indicator)
   PopupKind popup_kind_ = PopupKind::NONE;
   std::uint32_t popup_wid_ = 0;
+  std::int32_t popup_appmenu_id_ = 0;
   std::string popup_indicator_id_;
   nux::Geometry popup_geo_;
   int popup_hovered_ = -1;
   std::vector<PopupRowHitBox> popup_rows_;
+  guint clock_timer_id_ = 0;
+  std::string last_clock_label_;
 
   // Rich interactive popup controls
   bool dragging_volume_slider_ = false;

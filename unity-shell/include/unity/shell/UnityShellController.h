@@ -47,7 +47,9 @@ public:
 
   bool HandlePointerMotion(double lx, double ly);
   bool HandlePointerButton(double lx, double ly, std::uint32_t button, bool pressed, std::uint32_t time_ms = 0);
+  bool HandlePointerAxis(double lx, double ly, std::uint32_t orientation, double delta, std::int32_t delta_discrete);
   bool HandleKey(std::uint32_t keysym, std::uint32_t modifiers, bool pressed);
+  void CancelModifierTaps();
 
   LauncherView& Launcher() { return launcher_; }
   PanelView& Panel() { return panel_; }

@@ -213,6 +213,19 @@ bool OnPointerButton(void* ud, double lx, double ly, uint32_t button, bool press
   return false;
 }
 
+bool OnPointerAxis(void* ud, double lx, double ly, uint32_t orientation,
+                   double delta, int32_t delta_discrete, uint32_t)
+{
+  auto* app = static_cast<CompositorApp*>(ud);
+  app->last_pointer_x = lx;
+  app->last_pointer_y = ly;
+  if (app->locked || app->shell_ctrl->LockScreen().IsLocked())
+    return true;
+  if (app->expo_spread->IsActive())
+    return true;
+  return app->shell_ctrl->HandlePointerAxis(lx, ly, orientation, delta, delta_discrete);
+}
+
 bool OnKeyEvent(void* ud, uint32_t keysym, uint32_t modifiers, bool pressed, uint32_t)
 {
   auto* app = static_cast<CompositorApp*>(ud);
@@ -251,6 +264,7 @@ bool OnKeyEvent(void* ud, uint32_t keysym, uint32_t modifiers, bool pressed, uin
   // Expo: Super+S (expo.xml.in default)
   if (pressed && logo && !ctrl && !alt && (keysym == XKB_KEY_s || keysym == XKB_KEY_S))
   {
+    app->shell_ctrl->CancelModifierTaps();
     app->expo_spread->ToggleExpo();
     return true;
   }
@@ -258,6 +272,7 @@ bool OnKeyEvent(void* ud, uint32_t keysym, uint32_t modifiers, bool pressed, uin
   // Spread: Super+W, Super+Shift+W (all workspaces), Ctrl+Super+W (current app)
   if (pressed && logo && !alt && (keysym == XKB_KEY_w || keysym == XKB_KEY_W))
   {
+    app->shell_ctrl->CancelModifierTaps();
     app->expo_spread->ToggleSpread(ctrl, shift);
     return true;
   }
@@ -265,6 +280,7 @@ bool OnKeyEvent(void* ud, uint32_t keysym, uint32_t modifiers, bool pressed, uin
   // Show Desktop: Ctrl+Super+D (unityshell.xml.in)
   if (pressed && ctrl && logo && !alt && (keysym == XKB_KEY_d || keysym == XKB_KEY_D))
   {
+    app->shell_ctrl->CancelModifierTaps();
     app->wm->ShowDesktop();
     return true;
   }
@@ -272,6 +288,7 @@ bool OnKeyEvent(void* ud, uint32_t keysym, uint32_t modifiers, bool pressed, uin
   // Close active window: Alt+F4
   if (pressed && alt && !ctrl && !logo && keysym == XKB_KEY_F4)
   {
+    app->shell_ctrl->CancelModifierTaps();
     unity::Window active = app->wm->GetActiveWindow();
     if (active != 0)
       app->wm->Close(active);
@@ -280,7 +297,10 @@ bool OnKeyEvent(void* ud, uint32_t keysym, uint32_t modifiers, bool pressed, uin
 
   // Grid shortcuts: Ctrl+Alt+KP_1..9, Ctrl+Super+Arrows
   if (pressed && app->grid->HandleKeyShortcut(keysym, modifiers))
+  {
+    app->shell_ctrl->CancelModifierTaps();
     return true;
+  }
 
   // Shell shortcuts: Super tap/hold, Alt tap/hold, Super+L, Alt+Tab, Alt+F2, Super+1..0, Super+H
   return app->shell_ctrl->HandleKey(keysym, modifiers, pressed);
@@ -878,6 +898,7 @@ int main(int argc, char** argv)
   cbs.on_window_request_resize = OnWindowRequestResize;
   cbs.on_pointer_motion = OnPointerMotion;
   cbs.on_pointer_button = OnPointerButton;
+  cbs.on_pointer_axis = OnPointerAxis;
   cbs.on_key_event = OnKeyEvent;
   cbs.on_lock_changed = OnLockChanged;
   cbs.on_frame_tick = OnFrameTick;

@@ -1,4 +1,5 @@
 #include "unity/shell/HudView.h"
+#include "unity/shell/Utf8Input.h"
 #include "unity/settings/I18n.h"
 
 #include <algorithm>
@@ -339,14 +340,14 @@ bool HudView::HandleKey(std::uint32_t keysym, std::uint32_t /*modifiers*/, bool 
   {
     if (!query_.empty())
     {
-      query_.pop_back();
+      PopBackUtf8(query_);
       SetQuery(query_);
     }
     return true;
   }
-  if (keysym >= 0x20 && keysym <= 0x7e)
+  if (std::string utf8 = KeysymToUtf8(keysym); !utf8.empty())
   {
-    query_.push_back(static_cast<char>(keysym));
+    query_ += utf8;
     SetQuery(query_);
     return true;
   }

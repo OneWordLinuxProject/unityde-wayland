@@ -1,4 +1,5 @@
 #include "unity/shell/LockScreenView.h"
+#include "unity/shell/Utf8Input.h"
 #include "unity/settings/I18n.h"
 
 #include <cstdlib>
@@ -156,7 +157,7 @@ bool LockScreenView::HandleKey(std::uint32_t keysym, std::uint32_t /*modifiers*/
   {
     if (!password_buf_.empty())
     {
-      password_buf_.pop_back();
+      PopBackUtf8(password_buf_);
       error_msg_.clear();
       Render();
     }
@@ -169,9 +170,9 @@ bool LockScreenView::HandleKey(std::uint32_t keysym, std::uint32_t /*modifiers*/
     Render();
     return true;
   }
-  if (keysym >= 0x20 && keysym <= 0x7e)
+  if (std::string utf8 = KeysymToUtf8(keysym); !utf8.empty())
   {
-    password_buf_.push_back(static_cast<char>(keysym));
+    password_buf_ += utf8;
     error_msg_.clear();
     Render();
     return true;
@@ -237,7 +238,10 @@ void LockScreenView::Render()
   draw::SetColor(cr, nux::Color(1.0f, 1.0f, 1.0f, 0.45f));
   cairo_stroke(cr);
 
-  std::string masked(password_buf_.size(), '*');
+  glong glyph_len = password_buf_.empty()
+    ? 0
+    : g_utf8_strlen(password_buf_.c_str(), static_cast<gssize>(password_buf_.size()));
+  std::string masked(static_cast<std::size_t>(std::max<glong>(0, glyph_len)), '*');
   std::string field_text = masked.empty() ? i18n::Tr("Password") : masked;
   nux::Color fcol = masked.empty() ? nux::Color(1.0f, 1.0f, 1.0f, 0.45f) : nux::color::White;
   draw::DrawText(cr, field_text, px + 10, py + 7, pw_w - 20, 22, "Ubuntu 12", fcol);

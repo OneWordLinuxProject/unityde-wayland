@@ -21,7 +21,7 @@ export QT_QPA_PLATFORM="wayland;xcb"
 export MOZ_ENABLE_WAYLAND=1
 unset GTK_CSD || true
 
-export GSETTINGS_SCHEMA_DIR="${SHARE_DIR}/schemas"
+export UNITY_GSETTINGS_SCHEMA_DIR="${SHARE_DIR}/schemas"
 export UNITY_SHELL_ASSETS_DIR="${SHARE_DIR}/assets"
 export UNITY_LOCALE_DIR="${PREFIX}/share/locale"
 export BAMF_EXTRA_APPLICATIONS_DIR="${PREFIX}/share/applications"

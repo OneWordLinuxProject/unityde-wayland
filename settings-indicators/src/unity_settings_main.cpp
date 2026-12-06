@@ -87,8 +87,11 @@ GSettings* OpenUnitySchema(char const* schema_id, char const* path)
 {
   GSettingsSchemaSource* def_src = g_settings_schema_source_get_default();
   std::vector<std::string> dirs;
+  if (char const* uenv = g_getenv("UNITY_GSETTINGS_SCHEMA_DIR"); uenv && *uenv)
+    dirs.emplace_back(uenv);
   if (char const* env = g_getenv("GSETTINGS_SCHEMA_DIR"); env && *env)
     dirs.emplace_back(env);
+  dirs.emplace_back("/usr/local/share/unity7-wayland/schemas");
 #ifdef UNITY_GSETTINGS_SCHEMA_DIR
   dirs.emplace_back(UNITY_GSETTINGS_SCHEMA_DIR);
 #endif

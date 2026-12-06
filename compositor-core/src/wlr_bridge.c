@@ -3,8 +3,14 @@
 #include <libinput.h>
 #include <wlr/backend/libinput.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
+#include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_screencopy_v1.h>
+#include <wlr/types/wlr_viewporter.h>
+#include <wlr/types/wlr_virtual_keyboard_v1.h>
+#include <wlr/types/wlr_virtual_pointer_v1.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
+#include <wlr/types/wlr_data_control_v1.h>
+#include <wlr/types/wlr_fractional_scale_v1.h>
 #define SAFE_WL_LIST_REMOVE(link_ptr) do { \
     if ((link_ptr) != NULL && (link_ptr)->prev != NULL && (link_ptr)->next != NULL) { \
         wl_list_remove(link_ptr); \
@@ -12,7 +18,6 @@
         (link_ptr)->next = NULL; \
     } \
 } while (0)
-#define WLR_USE_UNSTABLE
 
 #include "unity/wlr_bridge.h"
 
@@ -202,6 +207,8 @@ struct uw_compositor {
   struct wlr_layer_shell_v1* layer_shell;
   struct wlr_foreign_toplevel_manager_v1* foreign_toplevel_mgr;
   struct wlr_session_lock_manager_v1* session_lock_mgr;
+  struct wlr_virtual_pointer_manager_v1* virtual_pointer_mgr;
+  struct wlr_virtual_keyboard_manager_v1* virtual_keyboard_mgr;
   struct wlr_seat* seat;
   struct wlr_cursor* cursor;
   struct wlr_xcursor_manager* cursor_mgr;
@@ -226,6 +233,8 @@ struct uw_compositor {
 
   struct wl_listener new_output;
   struct wl_listener new_input;
+  struct wl_listener new_virtual_pointer;
+  struct wl_listener new_virtual_keyboard;
   struct wl_listener new_xdg_toplevel;
   struct wl_listener new_xdg_popup;
   struct wl_listener new_xdg_decoration;
@@ -413,9 +422,8 @@ static void KeyboardDestroy(struct wl_listener* listener, void* data) {
   free(kb);
 }
 
-static void NewInput(struct wl_listener* listener, void* data) {
-  struct uw_compositor* comp = wl_container_of(listener, comp, new_input);
-  struct wlr_input_device* dev = data;
+static void AttachInputDevice(struct uw_compositor* comp, struct wlr_input_device* dev) {
+  if (!comp || !dev) return;
 
   switch (dev->type) {
     case WLR_INPUT_DEVICE_KEYBOARD: {
@@ -466,6 +474,29 @@ static void NewInput(struct wl_listener* listener, void* data) {
     caps |= WL_SEAT_CAPABILITY_KEYBOARD;
   }
   wlr_seat_set_capabilities(comp->seat, caps);
+}
+
+static void NewInput(struct wl_listener* listener, void* data) {
+  struct uw_compositor* comp = wl_container_of(listener, comp, new_input);
+  struct wlr_input_device* dev = data;
+  AttachInputDevice(comp, dev);
+}
+
+static void NewVirtualPointer(struct wl_listener* listener, void* data) {
+  struct uw_compositor* comp = wl_container_of(listener, comp, new_virtual_pointer);
+  struct wlr_virtual_pointer_v1_new_pointer_event* ev = data;
+  if (!ev || !ev->new_pointer) return;
+  AttachInputDevice(comp, &ev->new_pointer->pointer.base);
+  if (ev->suggested_output) {
+    wlr_cursor_map_input_to_output(comp->cursor, &ev->new_pointer->pointer.base, ev->suggested_output);
+  }
+}
+
+static void NewVirtualKeyboard(struct wl_listener* listener, void* data) {
+  struct uw_compositor* comp = wl_container_of(listener, comp, new_virtual_keyboard);
+  struct wlr_virtual_keyboard_v1* vk = data;
+  if (!vk) return;
+  AttachInputDevice(comp, &vk->keyboard.base);
 }
 
 static void ProcessPointerMotion(struct uw_compositor* comp, uint32_t time_ms, double dx, double dy) {
@@ -544,6 +575,12 @@ static void CursorButton(struct wl_listener* listener, void* data) {
 static void CursorAxis(struct wl_listener* listener, void* data) {
   struct uw_compositor* comp = wl_container_of(listener, comp, cursor_axis);
   struct wlr_pointer_axis_event* ev = data;
+  if (comp->cbs.on_pointer_axis) {
+    bool consumed = comp->cbs.on_pointer_axis(
+      comp->cbs.user_data, comp->cursor->x, comp->cursor->y,
+      (uint32_t)ev->orientation, ev->delta, ev->delta_discrete, ev->time_msec);
+    if (consumed) return;
+  }
   wlr_seat_pointer_notify_axis(comp->seat, ev->time_msec, ev->orientation,
                                ev->delta, ev->delta_discrete, ev->source,
                                ev->relative_direction);
@@ -862,8 +899,7 @@ static void NewXdgToplevel(struct wl_listener* listener, void* data) {
   win->comp = comp;
   win->id = comp->next_window_id++;
   win->xdg_toplevel = tl;
-  const char* init_aid = tl->app_id ? tl->app_id : "";
-  win->ssd_enabled = (strstr(init_aid, "ubports") == NULL && strstr(init_aid, "lomiri") == NULL);
+  win->ssd_enabled = false; // Default CSD unless client negotiates SERVER_SIDE via zxdg-decoration-manager-v1
   tl->base->data = win;
 
   struct wl_client* client = wl_resource_get_client(tl->resource);
@@ -976,7 +1012,8 @@ static void ApplyXdgDecorationMode(struct uw_xdg_decoration* wd) {
   if (!wd || !wd->deco) return;
   const char* aid = (wd->deco->toplevel && wd->deco->toplevel->app_id) ? wd->deco->toplevel->app_id : "";
   bool self_titled = (strstr(aid, "ubports") != NULL || strstr(aid, "lomiri") != NULL);
-  bool want_ssd = !self_titled;
+  bool client_wants_csd = (wd->deco->requested_mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+  bool want_ssd = (!self_titled && !client_wants_csd);
   enum wlr_xdg_toplevel_decoration_v1_mode chosen = want_ssd
     ? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
     : WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
@@ -1528,6 +1565,12 @@ uw_compositor_t* uw_compositor_create(uw_callbacks_t const* cbs) {
   comp->session_lock_mgr = wlr_session_lock_manager_v1_create(comp->wl_display);
   wlr_screencopy_manager_v1_create(comp->wl_display);
   wlr_xdg_output_manager_v1_create(comp->wl_display, comp->output_layout);
+  wlr_viewporter_create(comp->wl_display);
+  wlr_fractional_scale_manager_v1_create(comp->wl_display, 1);
+  wlr_primary_selection_v1_device_manager_create(comp->wl_display);
+  wlr_data_control_manager_v1_create(comp->wl_display);
+  comp->virtual_pointer_mgr = wlr_virtual_pointer_manager_v1_create(comp->wl_display);
+  comp->virtual_keyboard_mgr = wlr_virtual_keyboard_manager_v1_create(comp->wl_display);
   comp->seat = wlr_seat_create(comp->wl_display, "seat0");
 
   comp->cursor = wlr_cursor_create();
@@ -1538,6 +1581,14 @@ uw_compositor_t* uw_compositor_create(uw_callbacks_t const* cbs) {
   wl_signal_add(&comp->backend->events.new_output, &comp->new_output);
   comp->new_input.notify = NewInput;
   wl_signal_add(&comp->backend->events.new_input, &comp->new_input);
+  if (comp->virtual_pointer_mgr) {
+    comp->new_virtual_pointer.notify = NewVirtualPointer;
+    wl_signal_add(&comp->virtual_pointer_mgr->events.new_virtual_pointer, &comp->new_virtual_pointer);
+  }
+  if (comp->virtual_keyboard_mgr) {
+    comp->new_virtual_keyboard.notify = NewVirtualKeyboard;
+    wl_signal_add(&comp->virtual_keyboard_mgr->events.new_virtual_keyboard, &comp->new_virtual_keyboard);
+  }
   comp->new_xdg_toplevel.notify = NewXdgToplevel;
   wl_signal_add(&comp->xdg_shell->events.new_toplevel, &comp->new_xdg_toplevel);
   comp->new_xdg_popup.notify = NewXdgPopup;
@@ -1623,6 +1674,8 @@ void uw_compositor_destroy(uw_compositor_t* comp) {
 
   SAFE_WL_LIST_REMOVE(&comp->new_output.link);
   SAFE_WL_LIST_REMOVE(&comp->new_input.link);
+  SAFE_WL_LIST_REMOVE(&comp->new_virtual_pointer.link);
+  SAFE_WL_LIST_REMOVE(&comp->new_virtual_keyboard.link);
   SAFE_WL_LIST_REMOVE(&comp->new_xdg_toplevel.link);
   SAFE_WL_LIST_REMOVE(&comp->new_xdg_popup.link);
   SAFE_WL_LIST_REMOVE(&comp->new_xdg_decoration.link);

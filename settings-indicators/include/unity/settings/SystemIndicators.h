@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <gio/gio.h>
 #include <memory>
@@ -152,13 +153,22 @@ public:
   nux::Signal<> logout_requested;
 
 private:
+  struct AsyncProbeState
+  {
+    bool alive = true;
+    std::atomic<bool> in_flight{false};
+    std::atomic<bool> pending{false};
+  };
+
   void StartAsyncFetch();
+  void DispatchAsyncTelemetryProbe();
 
   GDBusConnection* bus_ = nullptr;
   GDBusProxy* proxy_ = nullptr;
   gulong sig_id_ = 0;
   gulong owner_id_ = 0;
   std::shared_ptr<bool> alive_;
+  std::shared_ptr<AsyncProbeState> probe_state_;
   bool service_connected_ = false;
   std::vector<IndicatorEntry> entries_;
   AudioState audio_;

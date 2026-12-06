@@ -267,8 +267,8 @@ bool WindowDecorator::HitTest(int lx, int ly,
     if (!outer.IsInside(nux::Point(lx, ly)))
       continue;
 
-    // If a higher window covers the interior at (lx, ly), respect stacking
-    if (scene_wid != 0 && scene_wid != wid && geo.IsInside(nux::Point(lx, ly)))
+    // If a higher window covers this point at (lx, ly), respect stacking (no background resize-halo stealing)
+    if (scene_wid != 0 && scene_wid != wid)
       continue;
 
     bool has_ssd = uw_window_has_ssd(h);

@@ -1,4 +1,5 @@
 #include "unity/shell/RunCommandView.h"
+#include "unity/shell/Utf8Input.h"
 #include "unity/settings/I18n.h"
 
 #include <algorithm>
@@ -265,7 +266,7 @@ bool RunCommandView::HandleKey(std::uint32_t keysym, std::uint32_t, bool pressed
   {
     if (!command_.empty())
     {
-      command_.pop_back();
+      PopBackUtf8(command_);
       RebuildSuggestions();
       Render();
     }
@@ -295,9 +296,9 @@ bool RunCommandView::HandleKey(std::uint32_t keysym, std::uint32_t, bool pressed
     return true;
   }
 
-  if (keysym >= 0x20 && keysym <= 0x7e)
+  if (std::string utf8 = KeysymToUtf8(keysym); !utf8.empty())
   {
-    command_.push_back(static_cast<char>(keysym));
+    command_ += utf8;
     selected_idx_ = 0;
     RebuildSuggestions();
     Render();

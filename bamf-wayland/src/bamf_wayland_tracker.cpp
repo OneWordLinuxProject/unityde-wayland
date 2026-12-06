@@ -5,6 +5,7 @@
 #include <cstring>
 #include <iostream>
 #include <poll.h>
+#include <unistd.h>
 #include <wayland-client.h>
 
 namespace bamf
@@ -195,19 +196,33 @@ WaylandToplevelTracker::~WaylandToplevelTracker()
 
 bool WaylandToplevelTracker::Start(GMainContext* ctx)
 {
-  Stop();
-  impl_ = std::make_unique<Impl>();
-
-  impl_->display = wl_display_connect(nullptr);
-  if (!impl_->display)
+  // Retry briefly so bamfdaemon-wayland handles compositor startup races cleanly (up to 4s)
+  for (int attempt = 0; attempt < 40; ++attempt)
   {
-    std::cerr << "[FAIL] WaylandToplevelTracker: wl_display_connect failed\n";
-    return false;
+    Stop();
+    impl_ = std::make_unique<Impl>();
+
+    impl_->display = wl_display_connect(nullptr);
+    if (impl_->display)
+    {
+      impl_->registry = wl_display_get_registry(impl_->display);
+      wl_registry_add_listener(impl_->registry, &kRegListener, this);
+      wl_display_roundtrip(impl_->display);
+
+      if (impl_->ft_mgr)
+        break;
+    }
+
+    Stop();
+    if (attempt < 39)
+      usleep(100000);
   }
 
-  impl_->registry = wl_display_get_registry(impl_->display);
-  wl_registry_add_listener(impl_->registry, &kRegListener, this);
-  wl_display_roundtrip(impl_->display);
+  if (!impl_ || !impl_->display)
+  {
+    std::cerr << "[FAIL] WaylandToplevelTracker: wl_display_connect failed after retries\n";
+    return false;
+  }
 
   if (!impl_->ft_mgr)
   {

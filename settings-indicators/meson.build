@@ -25,7 +25,7 @@ xdg_c = custom_target('mod5-xdg-client-code',
 
 cc = meson.get_compiler('cpp')
 nux_lib = cc.find_library('nux-wayland',
-  dirs: ['/home/akay/.gemini/antigravity/scratch/unity-7.4.5-wayland/nux-wayland/build'])
+  dirs: [meson.current_source_dir() / '../nux-wayland/build'])
 
 schema_dir = meson.current_source_dir() / 'schemas'
 settings_bin_path = meson.current_build_dir() / 'unity-wayland-settings'

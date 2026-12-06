@@ -9,6 +9,7 @@
 #include <fstream>
 #include <pwd.h>
 #include <sstream>
+#include <thread>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -309,167 +310,12 @@ bool ConnectWifi(std::string const& ssid)
                        nullptr, nullptr, nullptr, nullptr) != FALSE;
 }
 
+std::vector<IndicatorEntry> BuildIndicatorsFromAudio(AudioState const& audio,
+                                                    std::vector<std::string> const& sni_items);
+
 std::vector<IndicatorEntry> ProbeSystemIndicators(std::vector<std::string> const& sni_items)
 {
-  i18n::Init();
-  std::vector<IndicatorEntry> out;
-
-  // 1) StatusNotifierItems (SNI tray icons registered via org.kde.StatusNotifierWatcher)
-  for (std::size_t i = 0; i < sni_items.size(); ++i)
-  {
-    IndicatorEntry sni;
-    sni.id = "sni:" + std::to_string(i);
-    sni.icon_name = "application-x-executable";
-    sni.tooltip = sni_items[i];
-    sni.is_sni = true;
-    sni.menu_items = {
-      {"activate", sni_items[i], false, true},
-      {"sep", "", true, false},
-      {"dismiss", i18n::Tr("Hide Tray Item"), false, true},
-    };
-    out.push_back(std::move(sni));
-  }
-
-  // 2) indicator-sound (Volume + Media Player)
-  {
-    AudioState audio = ProbeAudioState();
-    IndicatorEntry sound;
-    sound.id = "sound";
-    sound.icon_name = audio.DynamicIcon();
-    sound.tooltip = i18n::IsTurkish()
-      ? ("Ses: %" + std::to_string(audio.volume_percent))
-      : ("Volume: " + std::to_string(audio.volume_percent) + "%");
-    sound.menu_items = {
-      {"mute", audio.muted ? i18n::Tr("Unmute") : i18n::Tr("Mute"), false, true},
-      {"vol_up", i18n::Tr("Volume Up (+5%)"), false, true},
-      {"vol_down", i18n::Tr("Volume Down (-5%)"), false, true},
-      {"sep1", "", true, false},
-      {"settings", i18n::Tr("Sound Settings..."), false, true},
-    };
-    out.push_back(std::move(sound));
-  }
-
-  // 3) indicator-network (/sys/class/net)
-  {
-    IndicatorEntry net;
-    net.id = "network";
-    std::string active_iface = i18n::Tr("Offline");
-    std::string icon = "network-offline-symbolic";
-    std::error_code ec;
-    for (auto const& e : fs::directory_iterator("/sys/class/net", ec))
-    {
-      if (ec) break;
-      std::string name = e.path().filename().string();
-      if (name == "lo") continue;
-      std::string state = ReadSysFile(e.path() / "operstate");
-      if (state == "up")
-      {
-        active_iface = name + (i18n::IsTurkish() ? " (Bağlı)" : " (Connected)");
-        if (name.rfind("wl", 0) == 0)
-          icon = "network-wireless-signal-excellent-symbolic";
-        else
-          icon = "network-wired-symbolic";
-        break;
-      }
-    }
-    net.icon_name = icon;
-    net.tooltip = active_iface;
-    net.menu_items = {
-      {"status", active_iface, false, false},
-      {"sep1", "", true, false},
-      {"vpn", i18n::Tr("VPN Connections"), false, true},
-      {"settings", i18n::Tr("Network Settings..."), false, true},
-    };
-    out.push_back(std::move(net));
-  }
-
-  // 4) indicator-power (/sys/class/power_supply)
-  {
-    IndicatorEntry pwr;
-    pwr.id = "power";
-    int cap = 100;
-    std::string status = "AC Power";
-    bool found_bat = false;
-    std::error_code ec;
-    for (auto const& e : fs::directory_iterator("/sys/class/power_supply", ec))
-    {
-      if (ec) break;
-      std::string name = e.path().filename().string();
-      if (name.rfind("BAT", 0) == 0)
-      {
-        std::string c = ReadSysFile(e.path() / "capacity");
-        std::string s = ReadSysFile(e.path() / "status");
-        if (!c.empty()) cap = std::clamp(std::atoi(c.c_str()), 0, 100);
-        if (!s.empty()) status = s;
-        found_bat = true;
-        break;
-      }
-    }
-    pwr.icon_name = "battery-full-symbolic";
-    std::string loc_status = i18n::Tr(status.c_str());
-    if (found_bat)
-    {
-      pwr.tooltip = i18n::IsTurkish()
-        ? (std::string(i18n::Tr("Battery Status")) + ": %" + std::to_string(cap) + " (" + loc_status + ")")
-        : ("Battery Status: " + std::to_string(cap) + "% (" + loc_status + ")");
-    }
-    else
-    {
-      pwr.tooltip = i18n::Tr("AC Power (100%)");
-    }
-    pwr.menu_items = {
-      {"bat_status", pwr.tooltip, false, false},
-      {"sep1", "", true, false},
-      {"settings", i18n::Tr("Power Settings..."), false, true},
-    };
-    out.push_back(std::move(pwr));
-  }
-
-  // 5) indicator-datetime (Clock + Date header — e.g. "5 Aralık Cumartesi, 23:14")
-  {
-    IndicatorEntry dt;
-    dt.id = "datetime";
-    std::time_t now = std::time(nullptr);
-    std::tm tm_now{};
-    localtime_r(&now, &tm_now);
-    dt.label = i18n::FormatTopBarDateTime(tm_now);
-    dt.tooltip = BuildMonthHeader();
-    dt.menu_items = {
-      {"date_hdr", dt.tooltip, false, false},
-      {"sep1", "", true, false},
-      {"calendar", i18n::Tr("Open Calendar"), false, true},
-      {"settings", i18n::Tr("Time & Date Settings..."), false, true},
-    };
-    out.push_back(std::move(dt));
-  }
-
-  // 6) indicator-session (Lock / Log Out / Restart / Shut Down)
-  {
-    IndicatorEntry sess;
-    sess.id = "session";
-    sess.icon_name = "system-shutdown-symbolic";
-    std::string user = "ubuntu";
-    if (struct passwd* pw = ::getpwuid(::getuid()); pw && pw->pw_name)
-      user = pw->pw_name;
-    sess.tooltip = (i18n::IsTurkish() ? "Oturum (" : "Session (") + user + ")";
-    std::string logout_lbl = i18n::IsTurkish()
-      ? ("Oturumu Kapat (" + user + ")...")
-      : ("Log Out (" + user + ")...");
-    sess.menu_items = {
-      {"about", i18n::Tr("About This Computer"), false, true},
-      {"settings", i18n::Tr("System Settings..."), false, true},
-      {"sep1", "", true, false},
-      {"lock", i18n::Tr("Lock Screen  (Super+L)"), false, true},
-      {"logout", logout_lbl, false, true},
-      {"sep2", "", true, false},
-      {"suspend", i18n::Tr("Suspend"), false, true},
-      {"restart", i18n::Tr("Restart..."), false, true},
-      {"shutdown", i18n::Tr("Shut Down..."), false, true},
-    };
-    out.push_back(std::move(sess));
-  }
-
-  return out;
+  return BuildIndicatorsFromAudio(ProbeAudioState(), sni_items);
 }
 
 // ---------- PanelServiceDaemon ----------
@@ -598,25 +444,27 @@ bool PanelServiceDaemon::ActivateAction(std::string const& indicator_id, std::st
     else if (action_id == "mute")
       ToggleAudioMute();
     else if (action_id == "settings")
-      SpawnFirstSettingTool({{"unity-control-center", "sound", nullptr}, {"gnome-control-center", "sound", nullptr}});
+      SpawnFirstSettingTool({{"env", "XDG_CURRENT_DESKTOP=ubuntu:GNOME", "gnome-control-center", "sound", nullptr}});
     return true;
   }
   if (indicator_id == "network")
   {
-    if (action_id == "settings" || action_id == "vpn")
-      SpawnFirstSettingTool({{"unity-control-center", "network", nullptr}, {"gnome-control-center", "network", nullptr}, {"nm-connection-editor", nullptr}});
+    if (action_id == "vpn")
+      SpawnFirstSettingTool({{"nm-connection-editor", nullptr}, {"env", "XDG_CURRENT_DESKTOP=ubuntu:GNOME", "gnome-control-center", "network", nullptr}});
+    else if (action_id == "settings")
+      SpawnFirstSettingTool({{"env", "XDG_CURRENT_DESKTOP=ubuntu:GNOME", "gnome-control-center", "network", nullptr}, {"nm-connection-editor", nullptr}});
     return true;
   }
   if (indicator_id == "power")
   {
     if (action_id == "settings")
-      SpawnFirstSettingTool({{"unity-control-center", "power", nullptr}, {"gnome-control-center", "power", nullptr}});
+      SpawnFirstSettingTool({{"env", "XDG_CURRENT_DESKTOP=ubuntu:GNOME", "gnome-control-center", "power", nullptr}});
     return true;
   }
   if (indicator_id == "datetime")
   {
     if (action_id == "settings")
-      SpawnFirstSettingTool({{"unity-control-center", "datetime", nullptr}, {"gnome-control-center", "datetime", nullptr}});
+      SpawnFirstSettingTool({{"env", "XDG_CURRENT_DESKTOP=ubuntu:GNOME", "gnome-control-center", "datetime", nullptr}});
     return true;
   }
   if (indicator_id == "session")
@@ -703,9 +551,167 @@ void PanelServiceDaemon::OnPanelMethodCall(GDBusConnection*, gchar const*, gchar
 
 // ---------- IndicatorClient ----------
 
+std::vector<IndicatorEntry> BuildIndicatorsFromAudio(AudioState const& audio,
+                                                    std::vector<std::string> const& sni_items)
+{
+  i18n::Init();
+  std::vector<IndicatorEntry> out;
+
+  for (std::size_t i = 0; i < sni_items.size(); ++i)
+  {
+    IndicatorEntry sni;
+    sni.id = "sni:" + std::to_string(i);
+    sni.icon_name = "application-x-executable";
+    sni.tooltip = sni_items[i];
+    sni.is_sni = true;
+    sni.menu_items = {
+      {"activate", sni_items[i], false, true},
+      {"sep", "", true, false},
+      {"dismiss", i18n::Tr("Hide Tray Item"), false, true},
+    };
+    out.push_back(std::move(sni));
+  }
+
+  {
+    IndicatorEntry sound;
+    sound.id = "sound";
+    sound.icon_name = audio.DynamicIcon();
+    sound.tooltip = i18n::IsTurkish()
+      ? ("Ses: %" + std::to_string(audio.volume_percent))
+      : ("Volume: " + std::to_string(audio.volume_percent) + "%");
+    sound.menu_items = {
+      {"mute", audio.muted ? i18n::Tr("Unmute") : i18n::Tr("Mute"), false, true},
+      {"vol_up", i18n::Tr("Volume Up (+5%)"), false, true},
+      {"vol_down", i18n::Tr("Volume Down (-5%)"), false, true},
+      {"sep1", "", true, false},
+      {"settings", i18n::Tr("Sound Settings..."), false, true},
+    };
+    out.push_back(std::move(sound));
+  }
+
+  {
+    IndicatorEntry net;
+    net.id = "network";
+    std::string active_iface = i18n::Tr("Offline");
+    std::string icon = "network-offline-symbolic";
+    std::error_code ec;
+    for (auto const& e : fs::directory_iterator("/sys/class/net", ec))
+    {
+      if (ec) break;
+      std::string name = e.path().filename().string();
+      if (name == "lo") continue;
+      std::string state = ReadSysFile(e.path() / "operstate");
+      if (state == "up")
+      {
+        active_iface = name + (i18n::IsTurkish() ? " (Bağlı)" : " (Connected)");
+        if (name.rfind("wl", 0) == 0)
+          icon = "network-wireless-signal-excellent-symbolic";
+        else
+          icon = "network-wired-symbolic";
+        break;
+      }
+    }
+    net.icon_name = icon;
+    net.tooltip = active_iface;
+    net.menu_items = {
+      {"status", active_iface, false, false},
+      {"sep1", "", true, false},
+      {"vpn", i18n::Tr("VPN Connections"), false, true},
+      {"settings", i18n::Tr("Network Settings..."), false, true},
+    };
+    out.push_back(std::move(net));
+  }
+
+  {
+    IndicatorEntry pwr;
+    pwr.id = "power";
+    int cap = 100;
+    std::string status = "AC Power";
+    bool found_bat = false;
+    std::error_code ec;
+    for (auto const& e : fs::directory_iterator("/sys/class/power_supply", ec))
+    {
+      if (ec) break;
+      std::string name = e.path().filename().string();
+      if (name.rfind("BAT", 0) == 0)
+      {
+        std::string c = ReadSysFile(e.path() / "capacity");
+        std::string s = ReadSysFile(e.path() / "status");
+        if (!c.empty()) cap = std::clamp(std::atoi(c.c_str()), 0, 100);
+        if (!s.empty()) status = s;
+        found_bat = true;
+        break;
+      }
+    }
+    pwr.icon_name = "battery-full-symbolic";
+    std::string loc_status = i18n::Tr(status.c_str());
+    if (found_bat)
+    {
+      pwr.tooltip = i18n::IsTurkish()
+        ? (std::string(i18n::Tr("Battery Status")) + ": %" + std::to_string(cap) + " (" + loc_status + ")")
+        : ("Battery Status: " + std::to_string(cap) + "% (" + loc_status + ")");
+    }
+    else
+    {
+      pwr.tooltip = i18n::Tr("AC Power (100%)");
+    }
+    pwr.menu_items = {
+      {"bat_status", pwr.tooltip, false, false},
+      {"sep1", "", true, false},
+      {"settings", i18n::Tr("Power Settings..."), false, true},
+    };
+    out.push_back(std::move(pwr));
+  }
+
+  {
+    IndicatorEntry dt;
+    dt.id = "datetime";
+    std::time_t now = std::time(nullptr);
+    std::tm tm_now{};
+    localtime_r(&now, &tm_now);
+    dt.label = i18n::FormatTopBarDateTime(tm_now);
+    dt.tooltip = BuildMonthHeader();
+    dt.menu_items = {
+      {"date_hdr", dt.tooltip, false, false},
+      {"sep1", "", true, false},
+      {"calendar", i18n::Tr("Open Calendar"), false, true},
+      {"settings", i18n::Tr("Time & Date Settings..."), false, true},
+    };
+    out.push_back(std::move(dt));
+  }
+
+  {
+    IndicatorEntry sess;
+    sess.id = "session";
+    sess.icon_name = "system-shutdown-symbolic";
+    std::string user = "ubuntu";
+    if (struct passwd* pw = ::getpwuid(::getuid()); pw && pw->pw_name)
+      user = pw->pw_name;
+    sess.tooltip = (i18n::IsTurkish() ? "Oturum (" : "Session (") + user + ")";
+    std::string logout_lbl = i18n::IsTurkish()
+      ? ("Oturumu Kapat (" + user + ")...")
+      : ("Log Out (" + user + ")...");
+    sess.menu_items = {
+      {"about", i18n::Tr("About This Computer"), false, true},
+      {"settings", i18n::Tr("System Settings..."), false, true},
+      {"sep1", "", true, false},
+      {"lock", i18n::Tr("Lock Screen  (Super+L)"), false, true},
+      {"logout", logout_lbl, false, true},
+      {"sep2", "", true, false},
+      {"suspend", i18n::Tr("Suspend"), false, true},
+      {"restart", i18n::Tr("Restart..."), false, true},
+      {"shutdown", i18n::Tr("Shut Down..."), false, true},
+    };
+    out.push_back(std::move(sess));
+  }
+
+  return out;
+}
+
 IndicatorClient::IndicatorClient()
 {
-  entries_ = ProbeSystemIndicators({});
+  // Fast non-blocking initial entries (no popen on construction)
+  entries_ = BuildIndicatorsFromAudio(audio_, {});
 }
 
 IndicatorClient::~IndicatorClient()
@@ -717,7 +723,8 @@ void IndicatorClient::Start()
 {
   Stop();
   alive_ = std::make_shared<bool>(true);
-  entries_ = ProbeSystemIndicators({});
+  probe_state_ = std::make_shared<AsyncProbeState>();
+  entries_ = BuildIndicatorsFromAudio(audio_, {});
 
   GError* err = nullptr;
   bus_ = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &err);
@@ -768,6 +775,11 @@ void IndicatorClient::Stop()
   {
     *alive_ = false;
     alive_.reset();
+  }
+  if (probe_state_)
+  {
+    probe_state_->alive = false;
+    probe_state_.reset();
   }
   if (proxy_)
   {
@@ -842,11 +854,67 @@ void IndicatorClient::StartAsyncFetch()
     ctx);
 }
 
+void IndicatorClient::DispatchAsyncTelemetryProbe()
+{
+  if (!probe_state_)
+    return;
+
+  bool expected = false;
+  if (!probe_state_->in_flight.compare_exchange_strong(expected, true))
+  {
+    probe_state_->pending.store(true);
+    return;
+  }
+
+  auto state = probe_state_;
+  std::thread([this, state]() {
+    AudioState probed_audio = ProbeAudioState();
+    NetworkState probed_net = ProbeNetworkState();
+    std::vector<IndicatorEntry> probed_entries = BuildIndicatorsFromAudio(probed_audio, {});
+
+    struct IdlePayload
+    {
+      IndicatorClient* self;
+      std::shared_ptr<AsyncProbeState> state;
+      AudioState audio;
+      NetworkState net;
+      std::vector<IndicatorEntry> entries;
+    };
+
+    auto* payload = new IdlePayload{
+      this, state, std::move(probed_audio), std::move(probed_net), std::move(probed_entries)};
+
+    g_idle_add(
+      +[](gpointer ud) -> gboolean {
+        auto* p = static_cast<IdlePayload*>(ud);
+        p->state->in_flight.store(false);
+        if (p->state->alive)
+        {
+          p->self->audio_ = std::move(p->audio);
+          p->self->network_ = std::move(p->net);
+          if (!p->self->service_connected_)
+            p->self->entries_ = std::move(p->entries);
+          for (auto& e : p->self->entries_)
+          {
+            if (e.id == "sound")
+              e.icon_name = p->self->audio_.DynamicIcon();
+          }
+          p->self->changed.emit();
+          if (p->state->pending.exchange(false))
+            p->self->DispatchAsyncTelemetryProbe();
+        }
+        delete p;
+        return G_SOURCE_REMOVE;
+      },
+      payload);
+  }).detach();
+}
+
 void IndicatorClient::Refresh()
 {
-  audio_ = ProbeAudioState();
-  network_ = ProbeNetworkState();
-  entries_ = ProbeSystemIndicators({});
+  // Update instant non-blocking locale labels immediately without spawning subprocesses on main thread
+  if (!service_connected_)
+    entries_ = BuildIndicatorsFromAudio(audio_, {});
   for (auto& e : entries_)
   {
     if (e.id == "sound")
@@ -859,6 +927,7 @@ void IndicatorClient::Refresh()
   changed.emit();
   if (has_owner)
     StartAsyncFetch();
+  DispatchAsyncTelemetryProbe();
 }
 
 void IndicatorClient::SetVolumePercent(int pct)
@@ -933,25 +1002,45 @@ void IndicatorClient::TriggerAction(std::string const& indicator_id, std::string
       SpawnFirstSettingTool({{sb.c_str(), panel_arg, panel_val, nullptr}, {"gnome-control-center", nullptr}});
       return;
     }
+    if (action_id == "suspend" && !(proxy_ && service_connected_))
+    {
+      g_spawn_command_line_async("systemctl suspend", nullptr);
+      return;
+    }
+    if (action_id == "restart" && !(proxy_ && service_connected_))
+    {
+      g_spawn_command_line_async("systemctl reboot", nullptr);
+      return;
+    }
+    if (action_id == "shutdown" && !(proxy_ && service_connected_))
+    {
+      g_spawn_command_line_async("systemctl poweroff", nullptr);
+      return;
+    }
   }
   else if (indicator_id == "sound" && action_id == "settings")
   {
-    SpawnFirstSettingTool({{"unity-control-center", "sound", nullptr}, {"gnome-control-center", "sound", nullptr}});
+    SpawnFirstSettingTool({{"env", "XDG_CURRENT_DESKTOP=ubuntu:GNOME", "gnome-control-center", "sound", nullptr}});
     return;
   }
   else if (indicator_id == "datetime" && action_id == "settings")
   {
-    SpawnFirstSettingTool({{"unity-control-center", "datetime", nullptr}, {"gnome-control-center", "datetime", nullptr}});
+    SpawnFirstSettingTool({{"env", "XDG_CURRENT_DESKTOP=ubuntu:GNOME", "gnome-control-center", "datetime", nullptr}});
+    return;
+  }
+  else if (indicator_id == "network" && action_id == "vpn")
+  {
+    SpawnFirstSettingTool({{"nm-connection-editor", nullptr}, {"env", "XDG_CURRENT_DESKTOP=ubuntu:GNOME", "gnome-control-center", "network", nullptr}});
     return;
   }
   else if (indicator_id == "network" && action_id == "settings")
   {
-    SpawnFirstSettingTool({{"unity-control-center", "network", nullptr}, {"gnome-control-center", "network", nullptr}});
+    SpawnFirstSettingTool({{"env", "XDG_CURRENT_DESKTOP=ubuntu:GNOME", "gnome-control-center", "network", nullptr}, {"nm-connection-editor", nullptr}});
     return;
   }
   else if (indicator_id == "power" && action_id == "settings")
   {
-    SpawnFirstSettingTool({{"unity-control-center", "power", nullptr}, {"gnome-control-center", "power", nullptr}});
+    SpawnFirstSettingTool({{"env", "XDG_CURRENT_DESKTOP=ubuntu:GNOME", "gnome-control-center", "power", nullptr}});
     return;
   }
 

@@ -6,6 +6,9 @@
 #include <vector>
 
 #include "nux/Animation.h"
+#include "unity/EdgeBarrierController.h"
+#include "unity/ExpoSpreadController.h"
+#include "unity/GridManager.h"
 #include "unity/WaylandWindowManager.h"
 #include "unity/settings/I18n.h"
 #include "unity/shell/BGHash.h"
@@ -17,6 +20,9 @@
 #include "unity/shell/LockScreenView.h"
 #include "unity/shell/PanelView.h"
 #include "unity/shell/RunCommandView.h"
+#include "unity/shell/UnityShellController.h"
+#include "unity/shell/Utf8Input.h"
+#include <xkbcommon/xkbcommon-keysyms.h>
 
 namespace
 {
@@ -283,6 +289,119 @@ void TestTurkishLocalizationAndSettingsMatch()
   std::cout << "[PASS] TestTurkishLocalizationAndSettingsMatch\n";
 }
 
+void TestWave1Utf8InputDashSearchPanelToggleAndModifiers()
+{
+  // 1) UTF-8 helper & Turkish Backspace safety
+  std::string s = "a" + unity::shell::KeysymToUtf8(XKB_KEY_gbreve)
+                + unity::shell::KeysymToUtf8(XKB_KEY_scedilla)
+                + unity::shell::KeysymToUtf8(XKB_KEY_ccedilla);
+  assert(s == "ağşç");
+  unity::shell::PopBackUtf8(s);
+  assert(s == "ağş");
+  unity::shell::PopBackUtf8(s);
+  assert(s == "ağ");
+  unity::shell::PopBackUtf8(s);
+  assert(s == "a");
+  unity::shell::PopBackUtf8(s);
+  assert(s.empty());
+
+  // 2) Dash UTF-8 Turkish typing & localized .desktop search
+  unity::i18n::SetLanguageOverride("tr_TR.UTF-8");
+  namespace fs = std::filesystem;
+  fs::path tmp_apps = fs::temp_directory_path() / "unity7_wave1_apps";
+  fs::remove_all(tmp_apps);
+  fs::create_directories(tmp_apps);
+  {
+    std::ofstream df(tmp_apps / "test-ayarlar.desktop");
+    df << "[Desktop Entry]\nType=Application\nName=Settings\nName[tr]=Özel Ayarlar\n"
+          "Comment[tr]=Gelişmiş yapılandırma\nExec=true\nIcon=preferences-system\n";
+  }
+  char const* old_extra = std::getenv("BAMF_EXTRA_APPLICATIONS_DIR");
+  std::string old_extra_s = old_extra ? old_extra : "";
+  setenv("BAMF_EXTRA_APPLICATIONS_DIR", tmp_apps.c_str(), 1);
+
+  unity::shell::BGHash bghash;
+  unity::shell::DashView dash(bghash, nullptr);
+  dash.Relayout(nux::Geometry(0, 0, 1280, 800), 66, 24);
+  dash.RefreshLocale();
+  dash.Show(unity::shell::DashView::Scope::APPLICATIONS);
+  dash.HandleKey(XKB_KEY_g, 0, true);
+  dash.HandleKey(XKB_KEY_e, 0, true);
+  dash.HandleKey(XKB_KEY_l, 0, true);
+  dash.HandleKey(XKB_KEY_i, 0, true);
+  dash.HandleKey(XKB_KEY_scedilla, 0, true);
+  assert(dash.SearchQuery() == "geliş");
+  bool found_tr_app = false;
+  for (auto const& r : dash.CurrentResults())
+  {
+    if (r.title == "Özel Ayarlar")
+      found_tr_app = true;
+  }
+  assert(found_tr_app);
+  dash.HandleKey(XKB_KEY_BackSpace, 0, true);
+  assert(dash.SearchQuery() == "geli");
+  dash.Hide();
+
+  if (old_extra) setenv("BAMF_EXTRA_APPLICATIONS_DIR", old_extra_s.c_str(), 1);
+  else unsetenv("BAMF_EXTRA_APPLICATIONS_DIR");
+  fs::remove_all(tmp_apps);
+
+  // 3) HudView & RunCommandView Turkish UTF-8 input
+  unity::shell::HudView hud(bghash, nullptr);
+  hud.Relayout(nux::Geometry(0, 0, 1280, 800), 66, 24);
+  hud.Show("", "");
+  hud.HandleKey(XKB_KEY_a, 0, true);
+  hud.HandleKey(XKB_KEY_gbreve, 0, true);
+  assert(hud.Query() == "ağ");
+  hud.HandleKey(XKB_KEY_BackSpace, 0, true);
+  assert(hud.Query() == "a");
+  hud.Hide();
+
+  unity::shell::RunCommandView run(bghash, nullptr);
+  run.Relayout(nux::Geometry(0, 0, 1280, 800), 66, 24);
+  run.Show();
+  run.HandleKey(XKB_KEY_u, 0, true);
+  run.HandleKey(XKB_KEY_ccedilla, 0, true);
+  assert(run.Command() == "uç");
+  run.HandleKey(XKB_KEY_BackSpace, 0, true);
+  assert(run.Command() == "u");
+  run.Hide();
+
+  // 4) PanelView indicator toggle-close on repeat click + axis consumption
+  unity::WaylandWindowManager wm(nullptr);
+  unity::shell::BamfClient bamf(wm);
+  unity::shell::PanelView panel(wm, bamf, nullptr);
+  panel.Relayout(nux::Geometry(0, 0, 1280, 800));
+  assert(!panel.IsPopupOpen());
+  assert(panel.OpenIndicatorById("session"));
+  assert(panel.IsPopupOpen() && panel.OpenIndicatorId() == "session");
+  // Clicking session indicator box at top-right (near x=1261, y=10) should close instead of reopening
+  assert(panel.HandlePointerButton(1261.0, 10.0, 272 /* BTN_LEFT */, true));
+  assert(!panel.IsPopupOpen());
+  assert(panel.HandlePointerAxis(640.0, 10.0, 0, -15.0, -1));
+
+  // 5) UnityShellController CancelModifierTaps + Alt release pass-through (return false)
+  unity::GridManager grid(wm, nullptr);
+  unity::ExpoSpreadController expo_spread(wm, nullptr);
+  unity::ui::EdgeBarrierController barriers;
+  unity::shell::UnityShellController ctrl(wm, grid, expo_spread, barriers, nullptr);
+  ctrl.OnOutputUpdated(nux::Geometry(0, 0, 1280, 800));
+  // Super+S cancels tap -> releasing Super must NOT open Dash
+  assert(ctrl.HandleKey(XKB_KEY_Super_L, 0, true));
+  ctrl.CancelModifierTaps();
+  assert(ctrl.HandleKey(XKB_KEY_Super_L, 0, false));
+  assert(!ctrl.Dash().IsVisible());
+  // Alt tap release toggles HUD AND returns false so clients get Alt release
+  ctrl.HandleKey(XKB_KEY_Alt_L, 0, true);
+  bool alt_rel_consumed = ctrl.HandleKey(XKB_KEY_Alt_L, 0, false);
+  assert(!alt_rel_consumed);
+  assert(ctrl.Hud().IsVisible());
+  ctrl.Hud().Hide();
+
+  unity::i18n::SetLanguageOverride("");
+  std::cout << "[PASS] TestWave1Utf8InputDashSearchPanelToggleAndModifiers\n";
+}
+
 } // namespace
 
 int main()
@@ -294,6 +413,7 @@ int main()
   TestLockScreenAndPamHook();
   TestBamfFavoritesAndDailyViews();
   TestTurkishLocalizationAndSettingsMatch();
+  TestWave1Utf8InputDashSearchPanelToggleAndModifiers();
   std::cout << "ALL UNITY SHELL UNIT TESTS PASSED!\n";
   return 0;
 }

@@ -459,6 +459,33 @@ bool UnityShellController::HandlePointerButton(double lx, double ly, std::uint32
   return false;
 }
 
+void UnityShellController::CancelModifierTaps()
+{
+  if (super_held_)
+    super_tap_cancelled_ = true;
+  if (alt_held_)
+    alt_tap_cancelled_ = true;
+}
+
+bool UnityShellController::HandlePointerAxis(double lx, double ly, std::uint32_t orientation,
+                                             double delta, std::int32_t delta_discrete)
+{
+  if (lockscreen_.IsLocked())
+    return true;
+  if (external_locked_)
+    return false;
+
+  if (panel_.HandlePointerAxis(lx, ly, orientation, delta, delta_discrete))
+    return true;
+  if (desktop_menu_.IsVisible() || run_cmd_.IsVisible())
+    return true;
+  if (hud_.IsVisible() || dash_.IsVisible())
+    return true;
+  if (lx >= 0.0 && lx < launcher_.VisibleWidth() && ly >= PanelView::kPanelHeight)
+    return true;
+  return false;
+}
+
 bool UnityShellController::HandleKey(std::uint32_t keysym, std::uint32_t modifiers, bool pressed)
 {
   if (lockscreen_.IsLocked())
@@ -524,7 +551,7 @@ bool UnityShellController::HandleKey(std::uint32_t keysym, std::uint32_t modifie
       if (switcher_.IsVisible() && !switcher_using_super_)
       {
         switcher_.CommitAndHide();
-        return true;
+        return false; // Deliver Alt release to previously focused client so Alt doesn't get stuck
       }
       if (!alt_tap_cancelled_ && (NowMs() - alt_press_ms_) <= static_cast<std::uint64_t>(kSuperTapDurationMs))
       {
@@ -540,7 +567,7 @@ bool UnityShellController::HandleKey(std::uint32_t keysym, std::uint32_t modifie
         }
         hud_.SetActiveWindowId(static_cast<std::uint32_t>(active));
         hud_.Toggle(app_id, app_name);
-        return true;
+        return false; // Deliver Alt release so Alt never sticks down in clients
       }
     }
     return false;
@@ -651,6 +678,35 @@ bool UnityShellController::HandleKey(std::uint32_t keysym, std::uint32_t modifie
   if (logo && !ctrl && !alt && (keysym == XKB_KEY_h || keysym == XKB_KEY_H))
   {
     launcher_.ToggleAutoHide();
+    return true;
+  }
+
+  // PrintScreen: Save screenshot asynchronously via grim
+  if (!ctrl && !alt && !logo && keysym == XKB_KEY_Print)
+  {
+    char const* pic_dir = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
+    std::string dir = (pic_dir && *pic_dir)
+      ? std::string(pic_dir)
+      : (g_get_home_dir() ? std::string(g_get_home_dir()) : "/tmp");
+    g_mkdir_with_parents(dir.c_str(), 0755);
+
+    std::time_t now_t = std::time(nullptr);
+    std::tm tm_now{};
+    localtime_r(&now_t, &tm_now);
+    char ts_buf[64]{};
+    std::strftime(ts_buf, sizeof(ts_buf), "%Y%m%d_%H%M%S", &tm_now);
+    std::string prefix = i18n::IsTurkish() ? "/Ekran_Goruntusu_" : "/Screenshot_";
+    std::string out_path = dir + prefix + ts_buf + ".png";
+
+    gchar* grim_bin = g_find_program_in_path("grim");
+    if (grim_bin)
+    {
+      gchar* argv[] = {grim_bin, const_cast<gchar*>(out_path.c_str()), nullptr};
+      GError* err = nullptr;
+      g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, &err);
+      if (err) g_error_free(err);
+      g_free(grim_bin);
+    }
     return true;
   }
 
